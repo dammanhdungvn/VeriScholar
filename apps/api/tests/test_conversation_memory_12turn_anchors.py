@@ -205,7 +205,7 @@ async def test_12_turn_two_cycle_compaction_preserves_early_numbers_when_llm_abb
     assert "28.4 BLEU" in thread.memory_summary
     assert "41.8 BLEU" in thread.memory_summary
     assert "<4% KV-cache waste" in thread.memory_summary
-    assert fake_client.responses.create.call_args.kwargs["max_output_tokens"] == 1200
+    assert "max_output_tokens" not in fake_client.responses.create.call_args.kwargs
 
     # Cycle 2: Turn 11 compaction (older_turns = 6, includes Turn 5 overwrite)
     ok_t11 = await svc.refresh_long_term_memory_if_needed(

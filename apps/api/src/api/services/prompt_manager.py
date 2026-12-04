@@ -60,6 +60,8 @@ class PromptManager:
             self.prompts_dir = Path(__file__).resolve().parent.parent / "prompts"
 
         self._cache: dict[tuple[str, str, Any], tuple[CompiledPrompt, float]] = {}
+        self._langfuse_prompt_cache: dict[tuple[str, str], tuple[Any, float]] = {}
+        self._langfuse_miss_cache: dict[tuple[str, str], float] = {}
 
         if langfuse_client is not None:
             self._langfuse_client: Any = langfuse_client
@@ -239,6 +241,26 @@ class PromptManager:
                 return entry
 
         if self._langfuse_available():
+            lf_key = (clean_name, label)
+            now_mono = time.monotonic()
+
+            # 1. Reuse cached raw Langfuse prompt template even when per-request `variables` differ
+            if self.cache_ttl_seconds > 0 and lf_key in self._langfuse_prompt_cache:
+                cached_prompt, cached_at = self._langfuse_prompt_cache[lf_key]
+                if now_mono - cached_at < self.cache_ttl_seconds:
+                    compiled = self._compile_langfuse_prompt(cached_prompt, clean_name, variables)
+                    self._cache[cache_key] = (compiled, now_mono)
+                    return compiled
+
+            # 2. Skip remote Langfuse fetch while negative-cache cooldown is active
+            # (e.g. 404 or transient DNS/network failure)
+            miss_until = self._langfuse_miss_cache.get(lf_key)
+            if miss_until is not None and now_mono < miss_until and fallback_to_local:
+                compiled = self._load_from_local_yaml(clean_name, variables)
+                if self.cache_ttl_seconds > 0:
+                    self._cache[cache_key] = (compiled, now_mono)
+                return compiled
+
             try:
                 langfuse_prompt = self._langfuse_client.get_prompt(
                     name=clean_name,
@@ -246,11 +268,18 @@ class PromptManager:
                     cache_ttl_seconds=self.cache_ttl_seconds,
                 )
                 if langfuse_prompt is not None:
+                    self._langfuse_miss_cache.pop(lf_key, None)
+                    if self.cache_ttl_seconds > 0:
+                        self._langfuse_prompt_cache[lf_key] = (langfuse_prompt, time.monotonic())
                     compiled = self._compile_langfuse_prompt(langfuse_prompt, clean_name, variables)
                     if self.cache_ttl_seconds > 0:
                         self._cache[cache_key] = (compiled, time.monotonic())
                     return compiled
             except Exception as exc:
+                err_str = str(exc)
+                cooldown = 300.0 if ("NotFound" in err_str or "404" in err_str) else 60.0
+                if self.cache_ttl_seconds > 0:
+                    self._langfuse_miss_cache[lf_key] = time.monotonic() + cooldown
                 logger.warning(
                     "langfuse_prompt_fetch_failed: prompt=%s label=%s error=%s",
                     clean_name,
@@ -273,6 +302,8 @@ class PromptManager:
     def clear_cache(self) -> None:
         """Clear the in-memory prompt cache."""
         self._cache.clear()
+        self._langfuse_prompt_cache.clear()
+        self._langfuse_miss_cache.clear()
 
 
 _prompt_manager: PromptManager | None = None

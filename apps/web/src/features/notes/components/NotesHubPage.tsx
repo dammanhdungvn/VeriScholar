@@ -663,6 +663,7 @@ export function NotesHubPage() {
 
       let accumulatedContent = "";
       let accumulatedThinking = "";
+      const streamStartMs = Date.now();
 
       try {
         await studyApi.streamThreadMessage(
@@ -706,6 +707,24 @@ export function NotesHubPage() {
                   ),
                 }));
               }
+            },
+            onTimelineItem: (tlItem) => {
+              if (!tlItem || (!tlItem.id && !tlItem.title)) return;
+              setMessagesByThread((prev) => ({
+                ...prev,
+                [tid]: (prev[tid] ?? []).map((m) => {
+                  if (m.id !== assistantMsgId) return m;
+                  const current = m.timeline_events ? [...m.timeline_events] : [];
+                  const existingIdx = current.findIndex((e) => e.id === tlItem.id);
+                  if (existingIdx >= 0) {
+                    current[existingIdx] = { ...current[existingIdx], ...tlItem };
+                  } else {
+                    current.push(tlItem);
+                  }
+                  current.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+                  return { ...m, timeline_events: current };
+                }),
+              }));
             },
             onToken: (ev) => {
               const delta = ev.token ?? "";
@@ -765,10 +784,15 @@ export function NotesHubPage() {
                         follow_up_suggestions: ev.follow_up_suggestions ?? [],
                         isStreaming: false,
                         thinkingStage: null,
+                        worked_seconds:
+                          m.timeline_events && m.timeline_events.length > 0
+                            ? Math.max(1, Math.round((Date.now() - streamStartMs) / 1000))
+                            : m.worked_seconds,
                       }
                     : m
                 ),
               }));
+              setStreamingThreadId((curr) => (curr === tid ? null : curr));
               void queryClient.invalidateQueries({
                 queryKey: STUDY_QUERY_KEYS.threads(),
               });
@@ -777,6 +801,23 @@ export function NotesHubPage() {
               });
               void queryClient.invalidateQueries({ queryKey: ["sessions"] });
               void queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+            },
+            onFollowUps: (ev) => {
+              const validFollowUps = Array.isArray(ev.follow_up_suggestions)
+                ? ev.follow_up_suggestions.filter(
+                    (s): s is string => typeof s === "string" && s.trim().length > 0
+                  )
+                : [];
+              if (validFollowUps.length === 0) return;
+              const targetMsgId = ev.message_id || assistantMsgId;
+              setMessagesByThread((prev) => ({
+                ...prev,
+                [tid]: (prev[tid] ?? []).map((m) =>
+                  m.id === targetMsgId || m.id === assistantMsgId
+                    ? { ...m, follow_up_suggestions: validFollowUps }
+                    : m
+                ),
+              }));
             },
             onError: (err) => {
               const msg =

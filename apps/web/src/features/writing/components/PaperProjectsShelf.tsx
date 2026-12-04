@@ -118,22 +118,22 @@ export function PaperProjectsShelf() {
   return (
     <div
       data-testid="paper-projects-shelf"
-      className="relative flex-1 flex flex-col min-h-screen overflow-hidden bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-zinc-100 font-sans"
+      className="relative flex-1 flex flex-col min-h-screen overflow-hidden bg-[#faf9f5] dark:bg-[#181715] text-[#1f1e1d] dark:text-zinc-100 font-sans"
     >
       {/* Cosmic Knowledge Galaxy Ambient Background */}
       <DashboardAmbientBackground isHero={true} />
 
       {/* Top Header Bar matching /search and /library */}
-      <header className="relative z-10 h-14 px-6 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9]/80 dark:bg-[#1c1b18]/80 backdrop-blur-md flex items-center justify-between shrink-0 gap-4">
+      <header className="relative z-10 h-14 px-6 border-b border-[#e6e4dc] dark:border-[#2e2b26] bg-[#faf9f5]/95 dark:bg-[#1c1b18]/80 backdrop-blur-md flex items-center justify-between shrink-0 gap-4">
         <div className="flex items-center gap-3 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-[#c15f3e]/10 flex items-center justify-center text-[#c15f3e]">
+          <div className="w-8 h-8 rounded-lg bg-[#c15f3e]/10 dark:bg-[#c15f3e]/10 border border-[#c15f3e]/20 dark:border-0 flex items-center justify-center text-[#b85535] dark:text-[#c15f3e]">
             <FileText className="w-4 h-4 stroke-[2]" />
           </div>
           <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
+            <h1 className="text-sm font-semibold font-anthropic-serif text-[#1f1e1d] dark:text-zinc-100">
               Paper Projects
             </h1>
-            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f4f3ee] dark:bg-[#282622] text-[#5e5d59] dark:text-zinc-400 border border-[#e6e4dc] dark:border-[#33302b]">
               {drafts.length}
             </span>
           </div>
@@ -142,13 +142,13 @@ export function PaperProjectsShelf() {
         {/* Action Row: Search & + New Paper */}
         <div className="flex items-center gap-3">
           <div className="relative w-64 hidden sm:block">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#87867f] dark:text-muted pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search papers..."
-              className="w-full h-8 pl-8 pr-3 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted dark:placeholder:text-zinc-500 outline-none focus:border-[#c15f3e] transition-colors"
+              className="w-full h-8 pl-8 pr-3 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e6e4dc] dark:border-[#322f2a] text-xs text-[#1f1e1d] dark:text-zinc-100 placeholder:text-[#87867f] dark:placeholder:text-zinc-500 outline-none focus:border-[#c15f3e] transition-colors shadow-[0_1px_2px_rgba(31,30,29,0.03)] dark:shadow-none"
             />
           </div>
 
@@ -230,7 +230,7 @@ export function PaperProjectsShelf() {
                     }
                     navigate(`/writing/${draft.id}`);
                   }}
-                  className="group relative p-5 rounded-2xl backdrop-blur-md bg-white/95 dark:bg-[#1c1b18]/90 border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-coral-500/50 hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
+                  className="group relative p-5 rounded-2xl backdrop-blur-md bg-white dark:bg-[#1c1b18]/90 border border-[#e6e4dc] dark:border-[#2e2b26] shadow-[0_1px_2px_rgba(31,30,29,0.03),0_2px_8px_rgba(31,30,29,0.02)] dark:shadow-none hover:border-[#d2cfc5] dark:hover:border-coral-500/50 hover:shadow-[0_6px_20px_rgba(31,30,29,0.07)] dark:hover:shadow-md hover:-translate-y-0.5 dark:hover:translate-y-0 transition-all duration-200 cursor-pointer flex flex-col justify-between"
                 >
                   <Link
                     to={`/writing/${draft.id}`}
@@ -243,7 +243,7 @@ export function PaperProjectsShelf() {
                   >
                     {/* Top Row: Format & Relative Modified Time */}
                     <div className="flex items-center justify-between text-xs text-muted dark:text-zinc-400 font-sans font-normal">
-                      <span className="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/5 font-sans uppercase tracking-wider text-[10px] text-coral-600 dark:text-coral-400 font-medium">
+                      <span className="px-2 py-0.5 rounded-md dark:rounded-full bg-[#c15f3e]/8 dark:bg-white/5 border border-[#c15f3e]/20 dark:border-0 font-sans uppercase tracking-wider text-[10px] text-[#b85535] dark:text-coral-400 font-medium">
                         LaTeX
                       </span>
                       <span className="flex items-center gap-1 font-sans">
@@ -259,7 +259,7 @@ export function PaperProjectsShelf() {
                   </Link>
 
                   {/* Bottom Stats & Actions */}
-                  <div className="pt-4 mt-3 border-t border-[#f0ece3] dark:border-[#282622] flex items-center justify-end text-xs">
+                  <div className="pt-4 mt-3 border-t border-[#efede6] dark:border-[#282622] flex items-center justify-end text-xs">
                     <div className="flex items-center gap-1">
                       {/* Export .tex */}
                       <button
@@ -294,7 +294,7 @@ export function PaperProjectsShelf() {
                           e.stopPropagation();
                           navigate(`/writing/${draft.id}`);
                         }}
-                        className="ml-1 px-2.5 py-1 rounded-lg bg-coral-500/10 text-coral-600 dark:text-coral-400 hover:bg-coral-500 hover:text-white text-xs font-medium flex items-center gap-1 transition-all cursor-pointer"
+                        className="ml-1 px-2.5 py-1 rounded-lg bg-[#faf9f5] dark:bg-coral-500/10 text-[#1f1e1d] dark:text-coral-400 border border-[#e6e4dc] dark:border-0 hover:bg-[#1f1e1d] hover:text-[#faf9f5] hover:border-[#1f1e1d] dark:hover:bg-coral-500 dark:hover:text-white text-xs font-medium flex items-center gap-1 transition-all cursor-pointer"
                       >
                         <span>Open Studio</span>
                         <ExternalLink className="w-3 h-3" />

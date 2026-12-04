@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
+import os
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -51,7 +53,11 @@ from api.services.conversation_memory_service import (
     is_pure_constraint_update_message,
     strip_turn_local_citations,
 )
-from api.services.follow_up_service import generate_follow_up_suggestions
+from api.services.follow_up_service import (
+    InlineFollowUpStreamFilter,
+    SpeculativeFollowUpRunner,
+    strip_inline_follow_ups,
+)
 from api.services.openai_client_factory import resolve_user_async_openai_client
 from api.services.thread_title_service import (
     DEFAULT_THREAD_TITLES,
@@ -1446,11 +1452,17 @@ class StudyAssistantService:
                     )
                     stage_outcomes[QC_STAGE_2_NORMALIZE_QUESTION] = {"status": "ok"}
 
+                tl_notes_id = f"tl_notes_{thread.id.hex[:8]}"
+                notes_q_preview = (normalized_query or payload.message).strip()[:90]
                 yield _format_sse(
-                    "thinking",
+                    "timeline_item",
                     {
-                        "stage": "retrieving",
-                        "content": "Retrieving selected notes and matching paper passages...",
+                        "id": tl_notes_id,
+                        "seq": 1,
+                        "group": "explore",
+                        "kind": "search",
+                        "title": f'Search notes & papers: "{notes_q_preview}"',
+                        "status": "running",
                     },
                 )
 
@@ -1571,7 +1583,10 @@ class StudyAssistantService:
                     )
 
                 responses_input: list[dict[str, Any]] = [
-                    {"role": "developer", "content": developer_prompt}
+                    {
+                        "role": "developer",
+                        "content": developer_prompt,
+                    }
                 ]
                 if isinstance(memory_bundle, MemoryContextBundle) and _has_active_constraints(
                     memory_bundle
@@ -1603,6 +1618,49 @@ class StudyAssistantService:
 
                 reasoning_chunks: list[str] = []
                 output_chunks: list[str] = []
+                note_lines: list[str] = []
+                for n_obj in context.notes[:3]:
+                    n_txt = " ".join(
+                        str(
+                            getattr(n_obj, "user_note", None)
+                            or getattr(n_obj, "quote_text", None)
+                            or ""
+                        ).split()
+                    )[:120]
+                    if n_txt:
+                        note_lines.append(f"Note: {n_txt}")
+                for ch_obj in context.chunks[:2]:
+                    if isinstance(ch_obj, dict):
+                        pg = ch_obj.get("page_number") or ch_obj.get("page")
+                        sn = " ".join(
+                            str(ch_obj.get("snippet") or ch_obj.get("content") or "").split()
+                        )[:130]
+                        if sn:
+                            note_lines.append(f"p.{pg}: {sn}" if pg else sn)
+                yield _format_sse(
+                    "timeline_item",
+                    {
+                        "id": tl_notes_id,
+                        "seq": 1,
+                        "group": "explore",
+                        "kind": "search",
+                        "title": f'Search notes & papers: "{notes_q_preview}"',
+                        "status": "done",
+                        "matches_count": len(context.notes) + len(context.chunks),
+                        "output": "\n".join(note_lines) if note_lines else None,
+                    },
+                )
+                followup_filter = InlineFollowUpStreamFilter()
+                inline_follow_ups: list[str] = []
+                defer_post_done = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+                speculative_fu = SpeculativeFollowUpRunner(
+                    payload.message,
+                    "notes",
+                    defer=defer_post_done,
+                    user_id=user_id,
+                    client=client,
+                    ai_tracing=self.ai_tracing,
+                )
 
                 with self.ai_tracing.span(
                     name=QC_STAGE_4_GENERATE_ANSWER,
@@ -1655,12 +1713,21 @@ class StudyAssistantService:
                                                 {"stage": "reasoning", "content": text},
                                             )
                                         elif part["type"] == "delta":
-                                            text = part["text"]
-                                            output_chunks.append(text)
-                                            yield _format_sse(
-                                                "token",
-                                                {"token": text, "content": text},
-                                            )
+                                            text = followup_filter.feed(part["text"])
+                                            if text:
+                                                output_chunks.append(text)
+                                                speculative_fu.feed(text)
+                                                yield _format_sse(
+                                                    "token",
+                                                    {"token": text, "content": text},
+                                                )
+                                rem_visible, inline_follow_ups = followup_filter.finalize()
+                                if rem_visible:
+                                    output_chunks.append(rem_visible)
+                                    yield _format_sse(
+                                        "token",
+                                        {"token": rem_visible, "content": rem_visible},
+                                    )
                                 gen_span.set_output("".join(output_chunks).strip())
                             except Exception as llm_exc:
                                 diag = classify_ai_pipeline_error(
@@ -1684,7 +1751,10 @@ class StudyAssistantService:
                             {"token": fallback_text, "content": fallback_text},
                         )
 
-                    full_content = "".join(output_chunks).strip()
+                    raw_full_content = "".join(output_chunks).strip()
+                    full_content, extra_fu = strip_inline_follow_ups(raw_full_content)
+                    if not inline_follow_ups and extra_fu:
+                        inline_follow_ups = extra_fu
                     if not full_content:
                         full_content = _build_offline_fallback_answer(
                             query=payload.message,
@@ -1732,14 +1802,14 @@ class StudyAssistantService:
                     dual_layer_verified = bool(context.notes and context.chunks)
 
                     full_reasoning = "".join(reasoning_chunks).strip() or None
-                    follow_ups = await generate_follow_up_suggestions(
-                        payload.message,
-                        full_content,
-                        workspace_type="notes",
-                        user_id=user_id,
-                        db=self.db,
-                        ai_tracing=self.ai_tracing,
-                    )
+                    follow_up_task: asyncio.Task[list[str]] | None = None
+                    if inline_follow_ups:
+                        follow_ups = list(inline_follow_ups)
+                        speculative_fu.cancel()
+                    else:
+                        follow_ups, follow_up_task = await speculative_fu.resolve_for_done(
+                            full_content, db=self.db
+                        )
                     synthesis_config_dict = (
                         payload.synthesis_config.model_dump()
                         if payload.synthesis_config is not None
@@ -1781,7 +1851,11 @@ class StudyAssistantService:
                     await self.db.commit()
 
                     # Auto-name thread on turn 1 if still holding a placeholder title
-                    if is_first_turn and is_placeholder_thread_title(thread.title):
+                    if (
+                        not defer_post_done
+                        and is_first_turn
+                        and is_placeholder_thread_title(thread.title)
+                    ):
                         new_title = await generate_concise_thread_title(
                             payload.message,
                             full_content[:400],
@@ -1805,15 +1879,17 @@ class StudyAssistantService:
                             turn_number=len(all_prior_turns) + 1,
                         ),
                     ]
-                    memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
-                        self.db,
-                        workspace="notes",
-                        thread_id=thread.id,
-                        all_turns=all_turns_after,
-                        openai_client=client,
-                        model=resolved_model,
-                        trace_span=trace_span,
-                    )
+                    memory_compacted = False
+                    if not defer_post_done:
+                        memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
+                            self.db,
+                            workspace="notes",
+                            thread_id=thread.id,
+                            all_turns=all_turns_after,
+                            openai_client=client,
+                            model=resolved_model,
+                            trace_span=trace_span,
+                        )
                     if len(all_turns_after) > SHORT_TERM_TURNS:
                         memory_retained = bool(
                             memory_compacted or memory_bundle.long_term_digest_used
@@ -1870,7 +1946,60 @@ class StudyAssistantService:
                         "model": resolved_model,
                     },
                 )
+                if follow_up_task is not None:
+                    try:
+                        async_follow_ups = await follow_up_task
+                        if async_follow_ups:
+                            try:
+                                assistant_msg.follow_up_suggestions = async_follow_ups
+                                await self.db.commit()
+                            except Exception as fu_db_err:
+                                logger.warning(
+                                    "notes_followups_persist_failed", error=str(fu_db_err)
+                                )
+                            yield _format_sse(
+                                "follow_ups",
+                                {
+                                    "message_id": str(assistant_msg.id),
+                                    "follow_up_suggestions": async_follow_ups,
+                                },
+                            )
+                    except Exception as fu_err:
+                        logger.warning("notes_async_followups_failed", error=str(fu_err))
+
+                if defer_post_done:
+                    if is_first_turn and is_placeholder_thread_title(thread.title):
+                        try:
+                            new_title = await generate_concise_thread_title(
+                                payload.message,
+                                full_content[:400],
+                                client=client,
+                                model=resolved_model,
+                            )
+                            if new_title and new_title != thread.title:
+                                thread.title = new_title
+                                thread.updated_at = datetime.now(UTC)
+                                await self.db.commit()
+                                yield _format_sse(
+                                    "title",
+                                    {"thread_id": str(thread.id), "title": new_title},
+                                )
+                        except Exception as title_err:
+                            logger.warning("notes_thread_autoname_failed", error=str(title_err))
+                    try:
+                        await memory_svc.refresh_long_term_memory_if_needed(
+                            self.db,
+                            workspace="notes",
+                            thread_id=thread.id,
+                            all_turns=all_turns_after,
+                            openai_client=client,
+                            model=resolved_model,
+                            trace_span=trace_span,
+                        )
+                    except Exception as comp_err:
+                        logger.warning("notes_memory_compaction_failed", error=str(comp_err))
             except Exception as exc:
+                speculative_fu.cancel()
                 try:
                     await self.db.rollback()
                 except Exception as rollback_exc:

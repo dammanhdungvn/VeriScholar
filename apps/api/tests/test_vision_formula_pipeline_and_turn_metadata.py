@@ -531,7 +531,8 @@ async def test_current_turn_input_image_and_turn2_text_summary_across_all_3_work
     reading_captured_inputs: list = []
 
     def _reading_responses_create(**kwargs):
-        reading_captured_inputs.append(kwargs.get("input"))
+        if kwargs.get("stream"):
+            reading_captured_inputs.append(kwargs.get("input"))
         return _build_stream(
             _make_text_chunks(
                 "This image shows Scaled Dot-Product Attention dividing QK^T by sqrt(d_k) [Cite:1|Attention Scaling]."
@@ -661,7 +662,8 @@ async def test_current_turn_input_image_and_turn2_text_summary_across_all_3_work
     graph_captured_inputs: list = []
 
     async def _graph_responses_create(**kwargs):
-        graph_captured_inputs.append(kwargs.get("input"))
+        if kwargs.get("stream"):
+            graph_captured_inputs.append(kwargs.get("input"))
         return _build_stream(_make_text_chunks("Graph analysis of Scaled Dot-Product Attention."))
 
     mock_graph_client = MagicMock()
@@ -758,7 +760,8 @@ async def test_current_turn_input_image_and_turn2_text_summary_across_all_3_work
     writing_captured_inputs: list = []
 
     async def _writing_responses_create(**kwargs):
-        writing_captured_inputs.append(kwargs.get("input"))
+        if kwargs.get("stream"):
+            writing_captured_inputs.append(kwargs.get("input"))
         return _build_stream(
             _make_text_chunks("Added Scaled Dot-Product Attention equation to LaTeX.")
         )

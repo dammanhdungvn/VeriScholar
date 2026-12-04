@@ -174,7 +174,7 @@ export function MessageActionBar({
   const isNegativeActive = feedback?.rating === "negative";
 
   return (
-    <div className={cn("flex flex-col gap-1.5 pt-1", className)}>
+    <div className={cn("flex flex-col gap-1.5 pt-1 animate-in fade-in duration-200", className)}>
       <div className="flex items-center gap-1.5 text-muted dark:text-zinc-500 text-xs">
         <button
           type="button"

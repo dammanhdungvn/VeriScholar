@@ -816,6 +816,27 @@ export function GraphAssistantPane({
                 };
               })
             );
+            setIsStreaming(false);
+          },
+          onFollowUps: (data) => {
+            const rawFollowUps = Array.isArray(data?.follow_up_suggestions)
+              ? data.follow_up_suggestions
+              : [];
+            const validFollowUps = rawFollowUps.filter(
+              (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+            );
+            if (validFollowUps.length === 0) return;
+            const targetId =
+              typeof data?.message_id === "string" && data.message_id
+                ? data.message_id
+                : resolvedAssistantId;
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === targetId || msg.id === resolvedAssistantId
+                  ? { ...msg, followUpSuggestions: validFollowUps }
+                  : msg
+              )
+            );
           },
           onError: (errText) => {
             rafBuffer.flushAll();

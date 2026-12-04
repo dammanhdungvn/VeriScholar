@@ -5,6 +5,7 @@
  */
 
 import type { BoundingBox } from "./api";
+import type { TimelineEventItem } from "@/components/shared/chat/ExecutionTimeline";
 
 export type LessonFormatType =
   | "80_20_guide"
@@ -217,12 +218,19 @@ export interface StudyStreamErrorEvent {
   message: string;
 }
 
+export interface StudyStreamFollowUpsEvent {
+  message_id?: string;
+  follow_up_suggestions?: string[];
+}
+
 export interface StudyStreamCallbacks {
   onThinking?: (event: StudyStreamThinkingEvent) => void;
+  onTimelineItem?: (event: TimelineEventItem) => void;
   onToken?: (event: StudyStreamTokenEvent) => void;
   onCitations?: (event: StudyStreamCitationsEvent) => void;
   onTitle?: (event: StudyStreamTitleEvent) => void;
   onDone?: (event: StudyStreamDoneEvent) => void;
+  onFollowUps?: (event: StudyStreamFollowUpsEvent) => void;
   onError?: (event: StudyStreamErrorEvent | Error) => void;
   signal?: AbortSignal;
 }

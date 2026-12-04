@@ -704,7 +704,7 @@ export function SessionsManagerPage({
       <DashboardAmbientBackground isHero={true} />
 
       {/* 1. Fixed Header Bar */}
-      <header className="relative z-10 h-14 px-6 border-b border-[#ece7de] dark:border-[#2a2723] flex items-center justify-between shrink-0 bg-[#fdfcf9]/80 dark:bg-[#1c1b18]/80 backdrop-blur-md">
+      <header className="relative z-10 h-14 px-6 border-b border-[#e6e4dc] dark:border-[#2a2723] flex items-center justify-between shrink-0 bg-[#faf9f5]/95 dark:bg-[#1c1b18]/80 backdrop-blur-md">
         {!isSelectionMode ? (
           <div className="flex items-center justify-between w-full gap-4">
             <div>
@@ -806,7 +806,7 @@ export function SessionsManagerPage({
       </header>
 
       {/* 2. Fixed Filter Tabs & Search Bar */}
-      <div className="relative z-10 px-6 py-2.5 border-b border-[#ece7de] dark:border-[#2a2723] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 bg-[#f8f6f0]/60 dark:bg-[#1a1916]/60">
+      <div className="relative z-10 px-6 py-2.5 border-b border-[#e6e4dc] dark:border-[#2a2723] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 bg-[#f4f3ee]/70 dark:bg-[#1a1916]/60">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
           {filterTabs.map((tab) => {
             const isActive = activeFilter === tab.id;
@@ -819,7 +819,7 @@ export function SessionsManagerPage({
                   "px-3 py-1 rounded-xl text-xs font-medium whitespace-nowrap transition-all cursor-pointer",
                   isActive
                     ? "bg-coral-500 text-white shadow-2xs font-semibold"
-                    : "bg-[#f2ece1] dark:bg-[#252320] text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-100 hover:bg-[#eae4d8] dark:hover:bg-[#2f2c27]"
+                    : "bg-white dark:bg-[#252320] text-[#5e5d59] dark:text-zinc-400 border border-[#e6e4dc] dark:border-0 hover:text-[#1f1e1d] dark:hover:text-zinc-100 hover:bg-[#f4f3ee] dark:hover:bg-[#2f2c27]"
                 )}
               >
                 {tab.label}

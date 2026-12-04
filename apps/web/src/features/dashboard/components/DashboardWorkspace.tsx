@@ -25,6 +25,7 @@ import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import {
   AttachmentChipsBar,
   ContextualRecentChats,
+  ExecutionTimeline,
   findPrecedingUserPrompt,
   FollowUpSuggestionsBar,
   formatReadingQuoteSourceLabel,
@@ -54,6 +55,7 @@ import {
   getSessionPaperMeta,
 } from "@/features/reader/utils/paperColorPalette";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
+import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import { DocumentGroundedSummaryCard } from "./DocumentGroundedSummaryCard";
 import { PresuppositionBanner } from "./PresuppositionBanner";
 import { SocraticThinkingBlock } from "./SocraticThinkingBlock";
@@ -2208,7 +2210,7 @@ export function DashboardWorkspace({
             <div
               ref={chatScrollRef}
               data-testid="chat-scroll-container"
-              className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-5 space-y-6 scrollbar-none"
+              className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-5 py-5 space-y-6 scrollbar-none"
             >
               {/* Socratic Welcome & Empty State when no messages */}
               {displayedMessages.length === 0 && (
@@ -2319,7 +2321,7 @@ export function DashboardWorkspace({
                     <div key={message.id} className="flex justify-end">
                       <div
                         data-testid={`user-bubble-${message.id}`}
-                        className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs"
+                        className="max-w-[90%] sm:max-w-[85%] px-4 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs"
                       >
                         <div className="flex items-center gap-1.5 text-3xs font-sans text-ink-muted dark:text-zinc-400 mb-1">
                           <User className="w-3 h-3 text-[#cc785c]" />
@@ -2347,7 +2349,7 @@ export function DashboardWorkspace({
                 }
 
                 return (
-                  <div key={message.id} className="flex gap-3 max-w-2xl">
+                  <div key={message.id} className="flex gap-2.5 sm:gap-3 w-full">
                     <div className="w-7 h-7 rounded-xl bg-[#cc785c]/10 border border-[#cc785c]/20 text-[#cc785c] flex items-center justify-center shrink-0 mt-1 shadow-2xs">
                       <Sparkles className="w-3.5 h-3.5" />
                     </div>
@@ -2364,10 +2366,29 @@ export function DashboardWorkspace({
                         <PresuppositionBanner alert={message.presupposition_alert} />
                       )}
 
-                      {/* Socratic Thinking Block with Agent Activity Stepper */}
-                      {(message.thought || (message.is_streaming && !message.content)) && (
+                      {/* Real-time Evidence & Tool Execution Trace */}
+                      {message.timeline_events && message.timeline_events.length > 0 && (
+                        <ExecutionTimeline
+                          timelineEvents={message.timeline_events}
+                          isStreaming={Boolean(message.is_streaming)}
+                          workedSeconds={message.worked_seconds}
+                        />
+                      )}
+
+                      {/* Native Model Reasoning Trace (only when real reasoning tokens exist) */}
+                      {Boolean(message.thought && message.thought.trim()) && (
                         <SocraticThinkingBlock message={message} />
                       )}
+
+                      {/* Minimal waiting indicator before first timeline item / thought / token */}
+                      {message.is_streaming &&
+                        !message.content &&
+                        !message.thought &&
+                        (!message.timeline_events || message.timeline_events.length === 0) && (
+                          <div className="py-1">
+                            <TypingWaveIndicator />
+                          </div>
+                        )}
 
                       {/* Formatted Assistant Body with Inline Citations */}
                       <AcademicMarkdownRenderer

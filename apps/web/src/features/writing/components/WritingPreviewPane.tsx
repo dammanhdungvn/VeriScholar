@@ -117,26 +117,29 @@ function PaperPageCanvas({
 
         const scale = baseScale * (zoomLevel / 100);
         const viewport = page.getViewport({ scale });
-        setDimensions({ width: viewport.width, height: viewport.height });
+        const cssWidth = Math.floor(viewport.width);
+        const cssHeight = Math.floor(viewport.height);
+        setDimensions({ width: cssWidth, height: cssHeight });
 
         const canvas = canvasRef.current;
         if (!canvas) return;
 
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.floor(viewport.width * dpr);
-        canvas.height = Math.floor(viewport.height * dpr);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
+        // Supersample at >=2x (up to 3x on Retina) so thin LaTeX serif strokes render razor-sharp
+        const outputScale = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+        canvas.width = Math.floor(cssWidth * outputScale);
+        canvas.height = Math.floor(cssHeight * outputScale);
+        canvas.style.width = `${cssWidth}px`;
+        canvas.style.height = `${cssHeight}px`;
 
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.scale(dpr, dpr);
 
         renderTask = page.render({
           canvasContext: ctx,
           viewport: viewport,
+          transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined,
         });
         await renderTask.promise;
       } catch (err: unknown) {

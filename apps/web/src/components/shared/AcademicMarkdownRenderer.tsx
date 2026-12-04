@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useRef, useCallback, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MathRenderer } from "./MathRenderer";
@@ -358,6 +358,23 @@ export function ConceptPill({
   onClick,
 }: ConceptPillProps) {
   const [isHovered, setIsHovered] = useState(false);
+  const [popoverCoords, setPopoverCoords] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    width: number;
+  } | null>(null);
+  const pillContainerRef = useRef<HTMLSpanElement | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
   const pageNumber = getCitationPageNumber(citation) ?? 1;
   const paperTitle = citation?.paper_title || citation?.document_title;
   const snippet =
@@ -375,11 +392,49 @@ export function ConceptPill({
   const accessibleLabel = paperPrefix ? `${paperPrefix} · ${displayName}` : displayName;
   const popoverHeaderTitle = paperTitle || displayName;
 
+  const openPopover = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const el = pillContainerRef.current;
+    if (el && typeof window !== "undefined") {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const margin = 12;
+        const width = Math.min(320, Math.max(220, vw - margin * 2));
+        const rawLeft = rect.left + rect.width / 2 - width / 2;
+        const left = Math.max(margin, Math.min(vw - width - margin, rawLeft));
+        const preferBelow = rect.top < 200;
+        setPopoverCoords(
+          preferBelow
+            ? { left, top: Math.min(vh - margin, rect.bottom + 8), width }
+            : { left, bottom: Math.max(margin, vh - rect.top + 8), width }
+        );
+      } else {
+        setPopoverCoords(null);
+      }
+    }
+    setIsHovered(true);
+  };
+
+  const scheduleClosePopover = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = setTimeout(() => {
+      setIsHovered(false);
+    }, 100);
+  };
+
   return (
     <span
+      ref={pillContainerRef}
       className="relative inline-block align-baseline my-0.5"
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseEnter={openPopover}
+      onMouseLeave={scheduleClosePopover}
     >
       <button
         type="button"
@@ -420,8 +475,24 @@ export function ConceptPill({
         <span
           role="tooltip"
           data-testid="concept-preview-popover"
+          onMouseEnter={openPopover}
+          onMouseLeave={scheduleClosePopover}
+          style={
+            popoverCoords
+              ? {
+                  position: "fixed",
+                  left: `${popoverCoords.left}px`,
+                  width: `${popoverCoords.width}px`,
+                  ...(popoverCoords.top !== undefined
+                    ? { top: `${popoverCoords.top}px` }
+                    : { bottom: `${popoverCoords.bottom}px` }),
+                }
+              : undefined
+          }
           className={cn(
-            "block absolute z-50 bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 sm:w-80 p-3 rounded-lg shadow-xl pointer-events-auto",
+            popoverCoords
+              ? "block z-[70] p-3 rounded-lg shadow-xl pointer-events-auto"
+              : "block absolute z-50 bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 sm:w-80 p-3 rounded-lg shadow-xl pointer-events-auto",
             "bg-[#1c1b18] text-[#e8e4dc] border border-[#38342e]",
             "animate-in fade-in zoom-in-95 duration-150 text-left"
           )}
@@ -893,6 +964,23 @@ function renderFormattedNode(
   return node;
 }
 
+const REMARK_PLUGINS = [remarkGfm];
+
+function areAcademicMarkdownPropsEqual(
+  prev: AcademicMarkdownRendererProps,
+  next: AcademicMarkdownRendererProps
+): boolean {
+  return (
+    prev.content === next.content &&
+    prev.isStreaming === next.isStreaming &&
+    prev.className === next.className &&
+    prev.showPaperPrefix === next.showPaperPrefix &&
+    prev.isMultiPaper === next.isMultiPaper &&
+    prev.citations === next.citations &&
+    prev.documentMetaById === next.documentMetaById
+  );
+}
+
 /**
  * Pre-processes content to separate Math blocks ($$...$$ / \[...\]) from Markdown content,
  * renders Mermaid diagrams for architecture/mindmaps, and handles inline citation chips.
@@ -901,13 +989,27 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
   content,
   className,
   citations,
-  onCitationClick,
-  onWikilinkClick,
+  onCitationClick: onCitationClickProp,
+  onWikilinkClick: onWikilinkClickProp,
   isStreaming = false,
   showPaperPrefix,
   documentMetaById,
   isMultiPaper,
 }: AcademicMarkdownRendererProps) {
+  const onCitationClickRef = useRef(onCitationClickProp);
+  onCitationClickRef.current = onCitationClickProp;
+  const onWikilinkClickRef = useRef(onWikilinkClickProp);
+  onWikilinkClickRef.current = onWikilinkClickProp;
+
+  const onCitationClick = useCallback(
+    (citation: CitationBadgeData | null | string, citId?: string) => {
+      onCitationClickRef.current?.(citation, citId);
+    },
+    []
+  );
+  const onWikilinkClick = useCallback((target: string) => {
+    onWikilinkClickRef.current?.(target);
+  }, []);
   // 1. Split block math ($$...$$) so KaTeX renders blocks cleanly without markdown interference
   const segments = useMemo(() => {
     if (!content) return [];
@@ -953,7 +1055,7 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
         return (
           <ReactMarkdown
             key={idx}
-            remarkPlugins={[remarkGfm]}
+            remarkPlugins={REMARK_PLUGINS}
             components={{
               h1: ({ children }) => (
                 <h1 className="font-serif text-lg sm:text-xl font-medium tracking-tight text-[#141413] dark:text-zinc-100 mt-4 mb-2 first:mt-0">
@@ -1138,8 +1240,8 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
                 );
               },
               table: ({ children }) => (
-                <div className="my-3 overflow-x-auto rounded-lg border border-hairline dark:border-[#38332c]">
-                  <table className="w-full text-left border-collapse text-xs">
+                <div className="my-3 w-full overflow-x-auto rounded-lg border border-hairline dark:border-[#38332c]">
+                  <table className="w-full table-auto text-left border-collapse text-xs">
                     {children}
                   </table>
                 </div>
@@ -1150,12 +1252,12 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
                 </thead>
               ),
               th: ({ children }) => (
-                <th className="px-3 py-2 font-semibold text-ink dark:text-zinc-100 border-r border-hairline/60 dark:border-[#38332c] last:border-r-0">
+                <th className="px-2.5 sm:px-3 py-2 font-semibold text-ink dark:text-zinc-100 border-r border-hairline/60 dark:border-[#38332c] last:border-r-0 align-top first:min-w-[96px]">
                   {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix, documentMetaById)}
                 </th>
               ),
               td: ({ children }) => (
-                <td className="px-3 py-2 border-b border-hairline/60 dark:border-[#38332c] border-r border-hairline/40 dark:border-[#38332c] last:border-r-0 text-[#3d3d3a] dark:text-zinc-200">
+                <td className="px-2.5 sm:px-3 py-2 border-b border-hairline/60 dark:border-[#38332c] border-r border-hairline/40 dark:border-[#38332c] last:border-r-0 text-[#3d3d3a] dark:text-zinc-200 align-top first:min-w-[96px]">
                   {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix, documentMetaById)}
                 </td>
               ),
@@ -1235,4 +1337,4 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
       )}
     </div>
   );
-});
+}, areAcademicMarkdownPropsEqual);

@@ -149,41 +149,96 @@ export function ExecutionTimeline({
     else if (item.kind === "inspect_log") Icon = Eye;
 
     const isClickable = Boolean(item.file_path && onOpenFile);
+    const hasOutput = Boolean(item.output && item.output.trim().length > 0);
+    const isOutputOpen = hasOutput
+      ? expandedCommands[item.id] !== undefined
+        ? expandedCommands[item.id]
+        : isStreaming
+      : false;
+    const outputLines = hasOutput
+      ? (item.output || "")
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean)
+      : [];
 
     return (
-      <div
-        key={item.id}
-        className="flex items-center justify-between gap-2 py-1 px-2 rounded-md hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors text-xs text-zinc-600 dark:text-zinc-300"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          {item.status === "running" ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0" />
-          ) : (
-            <Icon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+      <div key={item.id} className="py-0.5">
+        <div
+          onClick={() => {
+            if (!isClickable && hasOutput) {
+              toggleCommandExpanded(item.id);
+            }
+          }}
+          className={cn(
+            "flex items-center justify-between gap-2 py-1 px-2 rounded-md hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors text-xs text-zinc-600 dark:text-zinc-300",
+            !isClickable && hasOutput && "cursor-pointer"
           )}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {item.status === "running" ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0" />
+            ) : (
+              <Icon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            )}
 
-          {isClickable ? (
-            <button
-              type="button"
-              onClick={() => onOpenFile?.(item.file_path!, item.start_line ?? 1)}
-              className="text-left font-sans truncate hover:text-coral-600 dark:hover:text-coral-400 hover:underline cursor-pointer"
-              title={`Open ${item.file_path}${item.start_line ? ` at line ${item.start_line}` : ""}`}
-            >
-              {item.title}
-            </button>
-          ) : (
-            <span className="font-sans truncate">{item.title}</span>
-          )}
+            {isClickable ? (
+              <button
+                type="button"
+                onClick={() => onOpenFile?.(item.file_path!, item.start_line ?? 1)}
+                className="text-left font-sans truncate hover:text-coral-600 dark:hover:text-coral-400 hover:underline cursor-pointer"
+                title={`Open ${item.file_path}${item.start_line ? ` at line ${item.start_line}` : ""}`}
+              >
+                {item.title}
+              </button>
+            ) : (
+              <span className="font-sans truncate">{item.title}</span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {item.matches_count !== undefined && (
+              <span className="px-1.5 py-0.2 rounded-full text-3xs font-sans tabular-nums bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+                {item.matches_count} matches
+              </span>
+            )}
+            {hasOutput && (
+              <ChevronRight
+                className={cn(
+                  "w-3 h-3 text-zinc-400 transition-transform duration-150 shrink-0",
+                  isOutputOpen && "rotate-90"
+                )}
+              />
+            )}
+            {item.status !== "running" && renderStatusIcon(item.status)}
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {item.matches_count !== undefined && (
-            <span className="px-1.5 py-0.2 rounded-full text-3xs font-sans tabular-nums bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
-              {item.matches_count} matches
-            </span>
-          )}
-          {item.status !== "running" && renderStatusIcon(item.status)}
-        </div>
+        {isOutputOpen && outputLines.length > 0 && (
+          <div
+            data-testid={`timeline-explore-output-${item.id}`}
+            className="ml-5 pl-2.5 mt-1 mb-1.5 border-l border-stone-200/80 dark:border-zinc-700/80 space-y-1 text-[11px] font-sans leading-snug text-zinc-500 dark:text-zinc-400 select-text"
+          >
+            {outputLines.map((line, lineIdx) => {
+              const colonIdx = line.indexOf(":");
+              const hasLabel = colonIdx > 0 && colonIdx <= 42;
+              return (
+                <div key={lineIdx} className="break-words">
+                  {hasLabel ? (
+                    <>
+                      <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                        {line.slice(0, colonIdx + 1)}
+                      </span>
+                      <span>{line.slice(colonIdx + 1)}</span>
+                    </>
+                  ) : (
+                    <span>{line}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   };

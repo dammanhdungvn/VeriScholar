@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { AcademicMarkdownRenderer } from "../AcademicMarkdownRenderer";
 import type { CitationBadgeData } from "@/types/dashboard";
@@ -75,7 +75,7 @@ describe("ConceptPillsAndPreview", () => {
     expect(screen.queryByText(/Nguồn trích dẫn/)).toBeNull();
   });
 
-  it("hovering over a concept pill renders floating popover preview card with snippet and Page X", () => {
+  it("hovering over a concept pill renders floating popover preview card with snippet and Page X", async () => {
     render(
       <AcademicMarkdownRenderer
         content="Mô hình Transformer [cite:Architecture] mang lại hiệu quả cao."
@@ -98,9 +98,11 @@ describe("ConceptPillsAndPreview", () => {
     // Verifies Page X badge is displayed
     expect(popover.textContent).toContain("Page 3");
 
-    // Unhover
+    // Unhover (allows 100ms hover-bridge grace timer to settle)
     fireEvent.mouseLeave(pill);
-    expect(screen.queryByTestId("concept-preview-popover")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("concept-preview-popover")).toBeNull();
+    });
   });
 
   it("clicking concept pill calls onCitationClick with citation data and id", () => {

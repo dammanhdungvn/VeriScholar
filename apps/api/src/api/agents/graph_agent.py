@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 import time
 from typing import TYPE_CHECKING, Any, AsyncGenerator, AsyncIterator
 from unittest.mock import AsyncMock, MagicMock
@@ -26,6 +27,10 @@ from api.core.config import (
 from api.services.feedback_service import (
     FeedbackContextPayload,
     build_retry_system_directive,
+)
+from api.services.follow_up_service import (
+    InlineFollowUpStreamFilter,
+    strip_inline_follow_ups,
 )
 from api.services.skill_manager import SkillManagerService, get_skill_manager
 
@@ -89,16 +94,18 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "`Paper` nodes and supporting chunks.\n"
     "- `spotlight_canvas_subgraph(node_ids, edge_ids, path_order)`: Spotlight nodes and paths "
     "on the D3 force canvas, dimming unrelated papers to 15% opacity and auto-fitting camera.\n"
-    "- `search_academic_web_arxiv(query)`: Search external academic literature on arXiv ONLY "
-    "when `search_knowledge_graph` and `search_formula_in_graph` return 0 relevant nodes and 0 "
-    "evidence chunks.\n\n"
+    "- `search_academic_web_arxiv(query)`: Search external academic literature on arXiv when "
+    "`search_knowledge_graph` and `search_formula_in_graph` return 0 relevant nodes/chunks, OR "
+    "when the user explicitly asks to find/import a missing or `CitedPaper` into their library "
+    "(the UI renders 1-click Import cards from the returned candidates).\n\n"
     "TIERED GROUNDING & WORKFLOW GUIDELINES:\n"
     "1. TIER 1 FIRST (Personal Knowledge Graph): ALWAYS call `search_knowledge_graph` (or "
     "`search_formula_in_graph` for equations/formulas) first, using any `[RESOLVED COREFERENCE "
     "SEARCH QUERY]` entity anchor rather than unresolved pronouns. If personal graph search or "
     "pre-retrieved Stage-3 context returns relevant nodes or evidence chunks, ground your answer "
     "exclusively in those library hits and DO NOT call `search_academic_web_arxiv` or "
-    "`search_arxiv`.\n"
+    "`search_arxiv` UNLESS the user explicitly asks to find/import a missing or `CitedPaper` "
+    "into their library.\n"
     "2. 2-STEP FORMULA SEARCH PIPELINE: When a user uploads a formula/equation image or asks "
     "about one or more equations/formulas, FIRST decode/extract normalized LaTeX and symbols "
     "(Step 1), then call `search_formula_in_graph(query, latex_expression)` (passing ALL asked "
@@ -106,11 +113,21 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "the resolved parent `Paper` node IDs. Quote ONLY exact `id`, `name`, `description`, and "
     "`latex` fields returned by `search_formula_in_graph` — NEVER invent a LaTeX equation "
     "when the returned node's `latex` field is prose!\n"
-    "3. TIER 2 FALLBACK (ArXiv Live Cold-Start): ONLY call `search_academic_web_arxiv` when "
-    "Tier 1 returns 0 relevant nodes/chunks. When falling back, transparently "
-    'state: "No matching papers found in your personal library — searching ArXiv Live..."\n'
-    "4. When asked broad or historical questions with library hits, trace the conceptual "
-    "evolution and call `spotlight_canvas_subgraph` with the chronological `path_order`.\n"
+    "3. TIER 2 FALLBACK & EXPLICIT IMPORT (ArXiv Live): Call `search_academic_web_arxiv` when "
+    '(a) Tier 1 returns 0 relevant nodes/chunks (state: "No matching papers found in your '
+    'personal library — searching ArXiv Live..."), OR (b) the user explicitly asks to import '
+    "or add a specific paper (including a `CitedPaper` not yet in the library) — search its "
+    "exact title so the UI surfaces the 1-click Import card.\n"
+    "4. LIBRARY VS CITED-REFERENCE TRANSPARENCY & SPOTLIGHT PARITY: When asked broad, "
+    "historical, or reading-roadmap questions, list uploaded library papers (`in_library=true`, "
+    "`type='Paper'`) as your primary library list and pass EVERY listed library paper's "
+    "`document_id` or `id` into `spotlight_canvas_subgraph` with chronological `path_order`. "
+    "ONLY claim that the exact `spotlighted_papers` returned by the tool were highlighted on the "
+    "canvas. If relevant `CitedPaper` nodes (`in_library=false`) also appear in the graph, you "
+    "MAY recommend them in a clearly separated section (e.g., 'Bài liên quan từ trích dẫn — "
+    "chưa có PDF trong thư viện'), explicitly naming which library paper cites each one "
+    "(`cited_by_library_paper`) and letting the user know they can ask to import it into their "
+    "library.\n"
     "5. Synthesize unified scholarly narratives rather than disjointed bullet lists, and NEVER "
     "fabricate citations, paper titles, arXiv IDs, or empirical claims.\n"
     "6. CONTEXT-ONLY EMPIRICAL LOCK: Every quantitative metric, speedup, percentage, dataset "
@@ -570,6 +587,47 @@ class GraphAgent:
             ),
         }
 
+    @staticmethod
+    def _titles_match_library_doc(node_name: str, doc_title: str) -> bool:
+        """Return True if a Paper graph node's name genuinely refers to the uploaded Document."""
+        a = re.sub(r"[^a-z0-9]+", " ", (node_name or "").lower()).strip()
+        b = re.sub(r"[^a-z0-9]+", " ", (doc_title or "").lower()).strip()
+        if not a or not b:
+            return False
+        if a == b or a in b or b in a:
+            return True
+        tokens_a = {t for t in a.split() if len(t) > 2}
+        tokens_b = {t for t in b.split() if len(t) > 2}
+        if not tokens_a or not tokens_b:
+            return False
+        overlap = len(tokens_a & tokens_b)
+        return overlap / min(len(tokens_a), len(tokens_b)) >= 0.75
+
+    async def _load_user_library_doc_titles(
+        self,
+        db: Any,
+        user_id: Any,
+    ) -> dict[str, str]:
+        """Load {document_id_str: title} for persistent library documents of user_id."""
+        if db is None or user_id is None or not hasattr(db, "execute"):
+            return {}
+        try:
+            from sqlalchemy import select
+
+            from api.db.models.document import DocumentModel
+
+            uid = UUID(str(user_id)) if not isinstance(user_id, UUID) else user_id
+            stmt = select(DocumentModel.id, DocumentModel.title).where(
+                DocumentModel.user_id == uid,
+                DocumentModel.is_persistent.is_(True),
+            )
+            res = await db.execute(stmt)
+            rows = res.all() if hasattr(res, "all") else []
+            return {str(row[0]): str(row[1] or "") for row in rows if row and row[0]}
+        except Exception as exc:
+            logger.debug("graph_agent_library_docs_lookup_failed", error=str(exc))
+            return {}
+
     async def search_knowledge_graph(
         self,
         query: str,
@@ -605,7 +663,54 @@ class GraphAgent:
                     kwargs["synthesize"] = False
 
                 raw_res = await service.query_graph(**kwargs)
-                return self._normalize_graph_search_result(raw_res, query=query, mode=mode)
+                normalized = self._normalize_graph_search_result(raw_res, query=query, mode=mode)
+                library_docs = await self._load_user_library_doc_titles(db=db, user_id=user_id)
+                if library_docs:
+                    present_library_doc_ids: set[str] = set()
+                    for node in normalized.get("nodes") or []:
+                        if str(node.get("type") or "").lower() != "paper":
+                            continue
+                        doc_id_str = str(node.get("document_id") or node.get("paper_id") or "")
+                        lib_title = library_docs.get(doc_id_str)
+                        node_name = str(node.get("name") or "")
+                        if lib_title and self._titles_match_library_doc(node_name, lib_title):
+                            node["in_library"] = True
+                            node["library_title"] = lib_title
+                            present_library_doc_ids.add(doc_id_str)
+                        else:
+                            node["in_library"] = False
+                            node["type"] = "CitedPaper"
+                            if lib_title:
+                                node["cited_by_library_paper"] = lib_title
+
+                    # Ensure every real library paper surfaced in evidence_chunks has a canonical
+                    # Paper node so it can be spotlighted on the canvas (e.g. ViT in CV roadmap).
+                    for ev in normalized.get("evidence_chunks") or []:
+                        ev_doc_id = str(ev.get("document_id") or "")
+                        if (
+                            ev_doc_id
+                            and ev_doc_id in library_docs
+                            and ev_doc_id not in present_library_doc_ids
+                        ):
+                            present_library_doc_ids.add(ev_doc_id)
+                            lib_title = library_docs[ev_doc_id]
+                            normalized["nodes"].append(
+                                {
+                                    "id": ev_doc_id,
+                                    "document_id": ev_doc_id,
+                                    "paper_id": ev_doc_id,
+                                    "type": "Paper",
+                                    "name": lib_title,
+                                    "in_library": True,
+                                    "library_title": lib_title,
+                                    "metadata": {
+                                        "document_id": ev_doc_id,
+                                        "paper_id": ev_doc_id,
+                                        "title": lib_title,
+                                    },
+                                }
+                            )
+                return normalized
             except Exception as exc:
                 logger.warning("graph_rag_query_failed", query=query, error=str(exc))
 
@@ -668,9 +773,12 @@ class GraphAgent:
         node_ids: list[str],
         edge_ids: list[str] | None = None,
         path_order: list[str] | None = None,
+        *,
+        db: Any = None,
+        user_id: Any = None,
     ) -> dict[str, Any]:
-        """Spotlight nodes and path on the knowledge graph canvas."""
-        clean_node_ids = [str(nid) for nid in (node_ids or []) if str(nid).strip()]
+        """Spotlight verified library paper nodes and paths on the knowledge graph canvas."""
+        clean_node_ids = [str(nid).strip() for nid in (node_ids or []) if str(nid).strip()]
         if not clean_node_ids:
             return {
                 "status": "skipped",
@@ -678,19 +786,130 @@ class GraphAgent:
                 "node_ids": [],
                 "edge_ids": [],
                 "path_order": path_order,
+                "spotlighted_papers": [],
                 "message": "No nodes spotlighted because node_ids was empty.",
             }
+
         effective_edge_ids = edge_ids or []
+        resolved_node_ids = list(clean_node_ids)
+        resolved_path_order = list(path_order) if path_order else None
+        spotlighted_papers: list[dict[str, str]] = []
+        dropped_ids: list[str] = []
+
+        # Validate & canonicalize IDs against real persistent library papers when DB is available
+        library_docs = await self._load_user_library_doc_titles(db=db, user_id=user_id)
+        if library_docs and db is not None and user_id is not None and hasattr(db, "execute"):
+            try:
+                from sqlalchemy import select
+
+                from api.db.models.graph import GraphNodeModel
+
+                uid = UUID(str(user_id)) if not isinstance(user_id, UUID) else user_id
+                uuid_candidates: list[UUID] = []
+                for raw_id in clean_node_ids + (resolved_path_order or []):
+                    try:
+                        uuid_candidates.append(UUID(raw_id))
+                    except ValueError:
+                        continue
+
+                graph_node_to_doc: dict[str, tuple[str, str]] = {}
+                if uuid_candidates:
+                    stmt = select(
+                        GraphNodeModel.id,
+                        GraphNodeModel.node_type,
+                        GraphNodeModel.display_name,
+                        GraphNodeModel.document_id,
+                    ).where(
+                        GraphNodeModel.user_id == uid,
+                        GraphNodeModel.id.in_(uuid_candidates),
+                    )
+                    res = await db.execute(stmt)
+                    for row in res.all() if hasattr(res, "all") else []:
+                        gn_id, gn_type, gn_name, gn_doc_id = row
+                        doc_str = str(gn_doc_id) if gn_doc_id else ""
+                        if doc_str and doc_str in library_docs:
+                            lib_title = library_docs[doc_str]
+                            # Only map Paper nodes that match the uploaded library doc title
+                            # (drop CitedPaper nodes whose title is a different external paper)
+                            if str(gn_type or "").lower() == "paper":
+                                if self._titles_match_library_doc(str(gn_name or ""), lib_title):
+                                    graph_node_to_doc[str(gn_id)] = (doc_str, lib_title)
+                            else:
+                                graph_node_to_doc[str(gn_id)] = (doc_str, lib_title)
+
+                def _resolve_id(raw_id: str) -> tuple[str, str] | None:
+                    if raw_id in library_docs:
+                        return (raw_id, library_docs[raw_id])
+                    if raw_id in graph_node_to_doc:
+                        return graph_node_to_doc[raw_id]
+                    return None
+
+                canonical_ids: list[str] = []
+                seen_canonical: set[str] = set()
+                for nid in clean_node_ids:
+                    mapped = _resolve_id(nid)
+                    if mapped:
+                        doc_str, title = mapped
+                        if doc_str not in seen_canonical:
+                            seen_canonical.add(doc_str)
+                            canonical_ids.append(doc_str)
+                            spotlighted_papers.append({"document_id": doc_str, "title": title})
+                    else:
+                        dropped_ids.append(nid)
+
+                if resolved_path_order is not None:
+                    canonical_path: list[str] = []
+                    seen_path: set[str] = set()
+                    for pid in resolved_path_order:
+                        mapped = _resolve_id(pid)
+                        if mapped and mapped[0] not in seen_path:
+                            seen_path.add(mapped[0])
+                            canonical_path.append(mapped[0])
+                    resolved_path_order = canonical_path or None
+
+                if canonical_ids:
+                    resolved_node_ids = canonical_ids
+                else:
+                    return {
+                        "status": "skipped",
+                        "spotlighted": False,
+                        "node_ids": [],
+                        "edge_ids": [],
+                        "path_order": None,
+                        "spotlighted_papers": [],
+                        "dropped_ids": dropped_ids,
+                        "message": (
+                            "No valid library paper nodes matched the provided IDs. "
+                            "Do NOT claim these papers were spotlighted."
+                        ),
+                    }
+            except Exception as exc:
+                logger.debug("spotlight_canvas_db_validation_failed", error=str(exc))
+
+        paper_titles = [p["title"] for p in spotlighted_papers]
+        msg = (
+            f"Spotlighted {len(spotlighted_papers)} library papers on canvas: "
+            f"{', '.join(paper_titles)}."
+            if spotlighted_papers
+            else (
+                f"Spotlighted {len(resolved_node_ids)} nodes and "
+                f"{len(effective_edge_ids)} edges on canvas."
+            )
+        )
+        if dropped_ids:
+            msg += (
+                f" Ignored {len(dropped_ids)} non-library/invalid IDs "
+                "(do NOT claim those were spotlighted)."
+            )
         return {
             "status": "success",
             "spotlighted": True,
-            "node_ids": clean_node_ids,
+            "node_ids": resolved_node_ids,
             "edge_ids": effective_edge_ids,
-            "path_order": path_order,
-            "message": (
-                f"Spotlighted {len(clean_node_ids)} nodes and "
-                f"{len(effective_edge_ids)} edges on canvas."
-            ),
+            "path_order": resolved_path_order,
+            "spotlighted_papers": spotlighted_papers,
+            "dropped_ids": dropped_ids,
+            "message": msg,
         }
 
     async def search_academic_web_arxiv(self, query: str) -> dict[str, Any]:
@@ -1064,8 +1283,8 @@ class GraphAgent:
                 "event": "graph_spotlight",
                 "data": {
                     "node_ids": tool_res.get("node_ids", []),
-                    "edge_ids": t_args.get("edge_ids", []),
-                    "path_order": t_args.get("path_order"),
+                    "edge_ids": tool_res.get("edge_ids", t_args.get("edge_ids", [])),
+                    "path_order": tool_res.get("path_order"),
                 },
             }
 
@@ -1240,6 +1459,8 @@ class GraphAgent:
         """Execute turns via OpenAI Responses API."""
         from api.services.chat_attachment_service import build_responses_user_message
 
+        followup_filter = InlineFollowUpStreamFilter()
+
         tools = self.get_responses_tool_definitions(folder_id=folder_id)
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
@@ -1407,12 +1628,14 @@ class GraphAgent:
                                         "event": "reasoning_done",
                                         "data": {"duration_seconds": dur, "step_index": _iteration},
                                     }
-                                turn_tokens.append(d["text"])
-                                yield {
-                                    "type": "delta",
-                                    "event": "delta",
-                                    "data": {"content": d["text"], "text": d["text"]},
-                                }
+                                visible_delta = followup_filter.feed(d["text"])
+                                if visible_delta:
+                                    turn_tokens.append(visible_delta)
+                                    yield {
+                                        "type": "delta",
+                                        "event": "delta",
+                                        "data": {"content": visible_delta, "text": visible_delta},
+                                    }
 
                         # Tool call added
                         if chunk_type == "response.output_item.added":
@@ -1548,12 +1771,17 @@ class GraphAgent:
                                                     "step_index": _iteration,
                                                 },
                                             }
-                                        turn_tokens.append(part["text"])
-                                        yield {
-                                            "type": "delta",
-                                            "event": "delta",
-                                            "data": {"content": part["text"], "text": part["text"]},
-                                        }
+                                        visible_part = followup_filter.feed(part["text"])
+                                        if visible_part:
+                                            turn_tokens.append(visible_part)
+                                            yield {
+                                                "type": "delta",
+                                                "event": "delta",
+                                                "data": {
+                                                    "content": visible_part,
+                                                    "text": visible_part,
+                                                },
+                                            }
                                 tc_list = getattr(delta, "tool_calls", None)
                                 if (
                                     tc_list
@@ -1691,10 +1919,23 @@ class GraphAgent:
             except Exception as fb_exc:
                 logger.warning("graph_agent_empty_answer_fallback_failed", error=str(fb_exc))
 
-        answer_text = (
+        rem_visible, inline_follow_ups = followup_filter.finalize()
+        if rem_visible:
+            final_answer_tokens.append(rem_visible)
+            yield {
+                "type": "delta",
+                "event": "delta",
+                "data": {"content": rem_visible, "text": rem_visible},
+            }
+
+        raw_answer_text = (
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()
             or "Hoàn thành."
         )
+        answer_text, extra_fu = strip_inline_follow_ups(raw_answer_text)
+        answer_text = answer_text or "Hoàn thành."
+        if not inline_follow_ups and extra_fu:
+            inline_follow_ups = extra_fu
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
         source_attributions = self._build_source_attributions(
@@ -1705,7 +1946,7 @@ class GraphAgent:
         )
         from api.services.follow_up_service import build_follow_up_suggestions
 
-        follow_up_suggestions = build_follow_up_suggestions(
+        follow_up_suggestions = inline_follow_ups or build_follow_up_suggestions(
             message, answer_text, workspace_type="graph"
         )
 
@@ -1720,6 +1961,7 @@ class GraphAgent:
                 "timeline_events": list(timeline_events),
                 "source_attributions": source_attributions,
                 "follow_up_suggestions": follow_up_suggestions,
+                "inline_follow_ups": inline_follow_ups,
                 "status": "completed",
             },
         }
@@ -1777,6 +2019,7 @@ class GraphAgent:
         messages.append(build_chat_completions_user_message(user_text, current_turn_images))
 
         final_answer_tokens: list[str] = []
+        followup_filter = InlineFollowUpStreamFilter()
         full_reasoning_parts: list[str] = []
         timeline_events: list[dict[str, Any]] = []
         tool_observations: list[dict[str, Any]] = []
@@ -1939,10 +2182,23 @@ class GraphAgent:
                     }
                 )
 
-        answer_text = (
+        rem_visible, inline_follow_ups = followup_filter.finalize()
+        if rem_visible:
+            final_answer_tokens.append(rem_visible)
+            yield {
+                "type": "delta",
+                "event": "delta",
+                "data": {"content": rem_visible, "text": rem_visible},
+            }
+
+        raw_answer_text = (
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()
             or "Hoàn thành."
         )
+        answer_text, extra_fu = strip_inline_follow_ups(raw_answer_text)
+        answer_text = answer_text or "Hoàn thành."
+        if not inline_follow_ups and extra_fu:
+            inline_follow_ups = extra_fu
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
         source_attributions = self._build_source_attributions(
@@ -1953,7 +2209,7 @@ class GraphAgent:
         )
         from api.services.follow_up_service import build_follow_up_suggestions
 
-        follow_up_suggestions = build_follow_up_suggestions(
+        follow_up_suggestions = inline_follow_ups or build_follow_up_suggestions(
             message, answer_text, workspace_type="graph"
         )
 
@@ -1968,6 +2224,7 @@ class GraphAgent:
                 "timeline_events": list(timeline_events),
                 "source_attributions": source_attributions,
                 "follow_up_suggestions": follow_up_suggestions,
+                "inline_follow_ups": inline_follow_ups,
                 "status": "completed",
             },
         }
@@ -2041,6 +2298,8 @@ class GraphAgent:
                 node_ids=args.get("node_ids", []),
                 edge_ids=args.get("edge_ids", []),
                 path_order=args.get("path_order"),
+                db=db,
+                user_id=user_id,
             )
         elif name in ("search_academic_web_arxiv", "search_arxiv"):
             if folder_id is not None:

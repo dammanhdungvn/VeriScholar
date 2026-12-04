@@ -605,22 +605,22 @@ export function KnowledgeGraphWorkspaceView({
   return (
     <div
       data-testid="wiki-graph-workspace"
-      className="flex-1 flex flex-col h-full w-full bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden"
+      className="flex-1 flex flex-col h-full w-full bg-[#faf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden"
     >
       {/* 1. Header Toolbar */}
-      <header className="h-14 px-6 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#fdfcf9]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0 gap-4 z-20">
+      <header className="h-14 px-6 border-b border-[#e6e4dc] dark:border-[#2e2b26]/80 bg-[#faf9f5]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0 gap-4 z-20">
         <div className="flex items-center gap-3">
           <div
             data-testid="graph-header-badge"
-            className="w-8 h-8 rounded-lg bg-[#c15f3e]/15 dark:bg-[#c15f3e]/25 text-[#c15f3e] dark:text-[#dc8d73] border border-[#c15f3e]/30 shadow-2xs flex items-center justify-center"
+            className="w-8 h-8 rounded-lg bg-[#c15f3e]/10 dark:bg-[#c15f3e]/25 text-[#b85535] dark:text-[#dc8d73] border border-[#c15f3e]/20 dark:border-[#c15f3e]/30 shadow-2xs flex items-center justify-center"
           >
             <Network className="w-4 h-4 stroke-[2]" />
           </div>
           <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
+            <h1 className="text-sm font-semibold font-anthropic-serif text-[#1f1e1d] dark:text-zinc-100">
               Knowledge Graph
             </h1>
-            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f4f3ee] dark:bg-[#282622] text-[#5e5d59] dark:text-zinc-400 border border-[#e6e4dc] dark:border-[#33302b]">
               {rawNodes.length}
             </span>
           </div>
@@ -650,11 +650,11 @@ export function KnowledgeGraphWorkspaceView({
       {/* 2. Workspace Body */}
       <div
         data-testid="graph-panes-canvas"
-        className="flex-1 flex min-h-0 overflow-hidden bg-[#ebe6dd] dark:bg-[#0c0b0a] md:p-1.5"
+        className="flex-1 flex min-h-0 overflow-hidden bg-[#f4f3ee] dark:bg-[#0c0b0a] md:p-1.5"
       >
         <div
           data-testid="graph-canvas-card"
-          className="flex-1 min-w-0 relative flex flex-col overflow-hidden md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#141311]"
+          className="flex-1 min-w-0 relative flex flex-col overflow-hidden md:rounded-xl md:border md:border-[#e6e4dc] md:dark:border-[#2a2824] bg-[#faf9f5] dark:bg-[#141311]"
         >
           <div className="h-full w-full relative">
             <KnowledgeGraphCanvas

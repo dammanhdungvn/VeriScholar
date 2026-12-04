@@ -78,7 +78,7 @@ def test_format_reading_session_title_single_and_multi() -> None:
 
 @pytest.mark.asyncio
 async def test_generate_concise_thread_title_uses_responses_api_and_falls_back() -> None:
-    """Calls Responses API with max_output_tokens <= 32, strips quotes/periods, and falls back deterministically."""
+    """Calls Responses API without max_output_tokens, strips quotes/periods, and falls back deterministically."""
     fake_client = MagicMock()
     fake_client.responses = MagicMock()
     fake_client.responses.create = AsyncMock(
@@ -101,8 +101,7 @@ async def test_generate_concise_thread_title_uses_responses_api_and_falls_back()
     fake_client.chat.completions.create.assert_not_awaited()
     call_kwargs = fake_client.responses.create.call_args.kwargs
     assert call_kwargs["model"] == "gpt-6-luna"
-    assert "max_output_tokens" in call_kwargs
-    assert call_kwargs["max_output_tokens"] <= 32
+    assert "max_output_tokens" not in call_kwargs
 
     # Fallback on client exception
     failing_client = MagicMock()

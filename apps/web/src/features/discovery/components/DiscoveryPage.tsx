@@ -215,7 +215,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
   const hasResults = searchResults.length > 0;
 
   return (
-    <div className="h-screen w-full flex bg-[#fdfcf9] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden select-none">
+    <div className="h-screen w-full flex bg-[#faf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden select-none">
       {/* 1. Left Navigation Taskbar */}
       {!hideTaskbar && (
         <DashboardTaskbar
@@ -226,7 +226,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
       )}
 
       {/* 2. Main Content Area */}
-      <main className="flex-1 flex flex-col h-screen overflow-hidden relative bg-[#fbf9f5] dark:bg-[#181715]">
+      <main className="flex-1 flex flex-col h-screen overflow-hidden relative bg-[#faf9f5] dark:bg-[#181715]">
         {/* Cosmic Ambient Galaxy Background */}
         <DashboardAmbientBackground isHero={true} />
 
@@ -236,9 +236,9 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
         />
 
         {/* Top Header */}
-        <header className="relative z-10 h-14 px-6 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#fdfcf9]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0">
+        <header className="relative z-10 h-14 px-6 border-b border-[#e6e4dc] dark:border-[#2e2b26]/80 bg-[#faf9f5]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-coral-500/10 text-coral-600 dark:text-coral-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-lg bg-[#c15f3e]/10 dark:bg-coral-500/10 border border-[#c15f3e]/20 dark:border-0 text-[#b85535] dark:text-coral-400 flex items-center justify-center">
               <Compass className="w-4 h-4 stroke-[2]" />
             </div>
             <div>
@@ -279,7 +279,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
 
         {/* Active Search & Filter Header Band (Shown when results exist or while searching) */}
         {(hasResults || isSearching) && (
-          <div className="relative z-10 px-6 py-3 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#f8f6f0]/90 dark:bg-[#1a1916]/90 backdrop-blur-md shrink-0 space-y-3">
+          <div className="relative z-10 px-6 py-3 border-b border-[#e6e4dc] dark:border-[#2e2b26]/80 bg-[#f4f3ee]/80 dark:bg-[#1a1916]/90 backdrop-blur-md shrink-0 space-y-3">
             <form onSubmit={handleSubmit} className="max-w-4xl mx-auto flex items-center gap-2">
               <div className="flex-1 relative">
                 <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -410,8 +410,8 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
               /* 3. Option 1: Warm Academic Minimalist Hero View (Zero-Query State) */
               <div className="py-6 sm:py-10 flex flex-col items-center">
                 {/* Visual Header Pill */}
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#c15f3e]/10 text-[#c15f3e] border border-[#c15f3e]/20 mb-5 shadow-2xs">
-                  <Sparkles className="w-3.5 h-3.5" />
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#c15f3e]/8 dark:bg-[#c15f3e]/10 text-[#b85535] dark:text-[#c15f3e] border border-[#c15f3e]/20 dark:border-[#c15f3e]/20 mb-5 shadow-2xs">
+                  <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
                   <span>Open Access Literature</span>
                 </div>
 
@@ -425,7 +425,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                   onSubmit={handleSubmit}
                   className="w-full max-w-2xl relative mb-4"
                 >
-                  <div className="relative flex items-center rounded-2xl bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#322f2a] shadow-[0_8px_30px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.35)] focus-within:border-[#c15f3e] focus-within:ring-2 focus-within:ring-[#c15f3e]/20 transition-all duration-200">
+                  <div className="relative flex items-center rounded-2xl bg-white dark:bg-[#201e1a] border border-[#e6e4dc] dark:border-[#322f2a] shadow-[0_4px_20px_rgba(31,30,29,0.05)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.35)] focus-within:border-[#c15f3e] focus-within:ring-2 focus-within:ring-[#c15f3e]/20 transition-all duration-200">
                     <Search className="w-5 h-5 text-muted ml-4 shrink-0" />
                     <input
                       type="text"
@@ -485,12 +485,12 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                     {LANDMARK_PAPERS.map((paper) => (
                       <div
                         key={paper.arxiv_id || paper.title}
-                        className="p-4 rounded-xl border border-[#e2dcd2] dark:border-[#2e2b26] bg-white dark:bg-[#1f1d1a] hover:border-[#c15f3e]/40 dark:hover:border-[#c15f3e]/40 hover:shadow-sm transition-all duration-200 flex flex-col justify-between gap-3 group"
+                        className="p-4 rounded-xl border border-[#e6e4dc] dark:border-[#2e2b26] bg-white dark:bg-[#1f1d1a] shadow-[0_1px_2px_rgba(31,30,29,0.03),0_2px_6px_rgba(31,30,29,0.02)] dark:shadow-none hover:border-[#d2cfc5] dark:hover:border-[#c15f3e]/40 hover:shadow-[0_6px_18px_rgba(31,30,29,0.06)] dark:hover:shadow-sm hover:-translate-y-0.5 dark:hover:translate-y-0 transition-all duration-200 flex flex-col justify-between gap-3 group"
                       >
                         <div className="space-y-1.5">
                           {/* Tag & Year */}
                           <div className="flex items-center justify-between text-[10.5px]">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md font-medium bg-[#c15f3e]/10 text-[#c15f3e] dark:text-coral-300 border border-[#c15f3e]/20">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md font-medium bg-[#c15f3e]/8 dark:bg-[#c15f3e]/10 text-[#b85535] dark:text-[#c15f3e] border border-[#c15f3e]/20 dark:border-[#c15f3e]/20">
                               {paper.tag}
                             </span>
                             <span className="font-sans tabular-nums text-muted">
@@ -528,7 +528,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                             type="button"
                             onClick={() => handleOpenReading(paper)}
                             disabled={openingPaperTitle === paper.title}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#c15f3e]/10 hover:bg-[#c15f3e] text-[#c15f3e] hover:text-white border border-[#c15f3e]/30 transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#faf9f5] dark:bg-[#c15f3e]/10 hover:bg-[#1f1e1d] dark:hover:bg-[#c15f3e] text-[#1f1e1d] dark:text-[#c15f3e] hover:text-[#faf9f5] dark:hover:text-white border border-[#e6e4dc] dark:border-[#c15f3e]/30 hover:border-[#1f1e1d] dark:hover:border-[#c15f3e]/30 transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
                           >
                             {openingPaperTitle === paper.title ? (
                               <>

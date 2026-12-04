@@ -1,6 +1,7 @@
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import { apiClient, generateRequestId, resolveApiUrl } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
+import type { TimelineEventItem } from "@/components/shared/chat/ExecutionTimeline";
 import type {
   LessonFolderCreateRequest,
   LessonFolderResponse,
@@ -17,6 +18,7 @@ import type {
   StudyStreamCitationsEvent,
   StudyStreamDoneEvent,
   StudyStreamErrorEvent,
+  StudyStreamFollowUpsEvent,
   StudyStreamThinkingEvent,
   StudyStreamTitleEvent,
   StudyStreamTokenEvent,
@@ -212,6 +214,9 @@ export const studyApi = {
             case "thinking":
               callbacks.onThinking?.(parsed as StudyStreamThinkingEvent);
               break;
+            case "timeline_item":
+              callbacks.onTimelineItem?.(parsed as TimelineEventItem);
+              break;
             case "token":
               callbacks.onToken?.(parsed as StudyStreamTokenEvent);
               break;
@@ -223,6 +228,9 @@ export const studyApi = {
               break;
             case "done":
               callbacks.onDone?.(parsed as StudyStreamDoneEvent);
+              break;
+            case "follow_ups":
+              callbacks.onFollowUps?.(parsed as StudyStreamFollowUpsEvent);
               break;
             case "error":
               callbacks.onError?.(parsed as StudyStreamErrorEvent);

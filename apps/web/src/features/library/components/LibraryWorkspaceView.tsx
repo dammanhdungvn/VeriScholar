@@ -321,20 +321,20 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
       {/* Main Workspace Area */}
       <div className="relative z-10 flex-1 flex flex-col h-full min-w-0 overflow-hidden">
         {/* 1. Header Bar */}
-        <header className="relative z-10 h-14 px-6 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#fdfcf9]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0 gap-4">
+        <header className="relative z-10 h-14 px-6 border-b border-[#e6e4dc] dark:border-[#2e2b26]/80 bg-[#faf9f5]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0 gap-4">
         {/* Title & Stats */}
         <div className="flex items-center gap-3 shrink-0">
           <div
             data-testid="library-header-badge"
-            className="w-8 h-8 rounded-lg bg-[#c15f3e]/15 dark:bg-[#c15f3e]/25 text-[#c15f3e] dark:text-[#dc8d73] border border-[#c15f3e]/30 shadow-2xs flex items-center justify-center"
+            className="w-8 h-8 rounded-lg bg-[#c15f3e]/15 dark:bg-[#c15f3e]/25 text-[#b85535] dark:text-[#dc8d73] border border-[#c15f3e]/20 dark:border-[#c15f3e]/30 shadow-2xs flex items-center justify-center"
           >
             <Library className="w-4 h-4 stroke-[2]" />
           </div>
           <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
+            <h1 className="text-sm font-semibold font-anthropic-serif text-[#1f1e1d] dark:text-zinc-100">
               My Library
             </h1>
-            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f4f3ee] dark:bg-[#282622] text-[#5e5d59] dark:text-zinc-400 border border-[#e6e4dc] dark:border-[#33302b]">
               {meta?.total ?? rawDocuments.length}
             </span>
           </div>
@@ -342,20 +342,20 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
         {/* Search Bar */}
         <div className="relative flex-1 max-w-md hidden md:block">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted dark:text-zinc-500 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#87867f] dark:text-zinc-500 pointer-events-none" />
           <input
             type="text"
             placeholder="Search title, author, DOI..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-8 pl-8 pr-3 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted dark:placeholder:text-zinc-500 outline-none focus:border-[#c15f3e] transition-colors"
+            className="w-full h-8 pl-8 pr-3 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e6e4dc] dark:border-[#322f2a] text-xs text-[#1f1e1d] dark:text-zinc-100 placeholder:text-[#87867f] dark:placeholder:text-zinc-500 outline-none focus:border-[#c15f3e] transition-colors shadow-[0_1px_2px_rgba(31,30,29,0.03)] dark:shadow-none"
           />
         </div>
 
         {/* Action Controls */}
         <div className="flex items-center gap-2 shrink-0">
           {/* View Toggle */}
-          <div className="flex items-center bg-[#eae5db] dark:bg-[#24221e] p-0.5 rounded-lg border border-[#ded8cc] dark:border-[#302d28]">
+          <div className="flex items-center bg-[#f4f3ee] dark:bg-[#24221e] p-0.5 rounded-lg border border-[#e6e4dc] dark:border-[#302d28]">
             <button
               type="button"
               onClick={() => {

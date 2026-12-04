@@ -897,7 +897,6 @@ class ConversationMemoryService:
             try:
                 req_kwargs: dict[str, Any] = {
                     "model": model,
-                    "max_output_tokens": 1200,
                     "input": [
                         {"role": "developer", "content": developer_prompt},
                         {"role": "user", "content": user_payload},

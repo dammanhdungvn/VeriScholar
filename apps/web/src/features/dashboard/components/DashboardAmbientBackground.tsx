@@ -400,12 +400,8 @@ export function DashboardAmbientBackground({ isHero = true }: DashboardAmbientBa
         data-testid="dashboard-drafting-grid"
         className={`absolute inset-0 pointer-events-none transition-opacity duration-700 ${
           isHero
-            ? isDark
-              ? "opacity-50"
-              : "opacity-40"
-            : isDark
-            ? "opacity-12"
-            : "opacity-12"
+            ? "opacity-0 dark:opacity-50"
+            : "opacity-0 dark:opacity-12"
         }`}
       />
 
@@ -413,35 +409,31 @@ export function DashboardAmbientBackground({ isHero = true }: DashboardAmbientBa
       <div
         data-testid="dashboard-celestial-beam"
         className={`absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[500px] blur-3xl rounded-full pointer-events-none transition-opacity duration-700 ${
-          isHero ? "opacity-100" : "opacity-0"
-        } ${
-          isDark
-            ? "bg-gradient-to-b from-[#d97757]/18 via-[#e89b82]/6 to-transparent"
-            : "bg-gradient-to-b from-[#d97757]/14 via-[#e89b82]/5 to-transparent"
-        }`}
+          isHero ? "opacity-0 dark:opacity-100" : "opacity-0"
+        } bg-transparent dark:bg-gradient-to-b dark:from-[#d97757]/18 dark:via-[#e89b82]/6 dark:to-transparent`}
       />
 
       {/* 3. Top-Left Diffused Ambient Glow */}
       <div
         data-testid="dashboard-celestial-aurora-primary"
         className={`absolute top-1/4 -left-40 w-80 h-80 blur-3xl rounded-full pointer-events-none transition-opacity duration-700 ${
-          isHero ? "opacity-100" : "opacity-0"
-        } ${isDark ? "bg-[#d97757]/10" : "bg-[#d97757]/6"}`}
+          isHero ? "opacity-0 dark:opacity-100" : "opacity-0"
+        } bg-transparent dark:bg-[#d97757]/10`}
       />
 
       {/* 4. Bottom-Right Diffused Amber Glow */}
       <div
         data-testid="dashboard-celestial-aurora-secondary"
         className={`absolute bottom-1/3 -right-40 w-80 h-80 blur-3xl rounded-full pointer-events-none transition-opacity duration-700 ${
-          isHero ? "opacity-100" : "opacity-0"
-        } ${isDark ? "bg-[#e8a55a]/10" : "bg-[#e8a55a]/6"}`}
+          isHero ? "opacity-0 dark:opacity-100" : "opacity-0"
+        } bg-transparent dark:bg-[#e8a55a]/10`}
       />
 
       {/* 5. Celestial Motes Container */}
       <div
         data-testid="dashboard-celestial-motes"
         className={`absolute inset-0 transition-opacity duration-700 ${
-          isHero ? "opacity-100" : "opacity-0"
+          isHero ? "opacity-0 dark:opacity-100" : "opacity-0"
         }`}
       />
 
@@ -449,7 +441,7 @@ export function DashboardAmbientBackground({ isHero = true }: DashboardAmbientBa
       <div
         data-testid="dashboard-scholar-motifs"
         className={`absolute inset-0 transition-opacity duration-700 pointer-events-none z-0 ${
-          isHero ? "opacity-100" : "opacity-0"
+          isHero ? "opacity-0 dark:opacity-100" : "opacity-0"
         }`}
       >
         <canvas ref={canvasRef} className="w-full h-full block" />
@@ -459,13 +451,11 @@ export function DashboardAmbientBackground({ isHero = true }: DashboardAmbientBa
       {mousePos.x > 0 && mousePos.y > 0 && (
         <div
           data-testid="dashboard-mouse-bloom"
-          className={`absolute inset-0 transition-opacity duration-300 pointer-events-none ${
+          className={`hidden dark:block absolute inset-0 transition-opacity duration-300 pointer-events-none ${
             isHero ? "opacity-100" : "opacity-0"
           }`}
           style={{
-            background: isDark
-              ? `radial-gradient(650px circle at ${mousePos.x}px ${mousePos.y}px, rgba(217, 119, 87, 0.12), transparent 60%)`
-              : `radial-gradient(650px circle at ${mousePos.x}px ${mousePos.y}px, rgba(204, 110, 75, 0.10), transparent 60%)`,
+            background: `radial-gradient(650px circle at ${mousePos.x}px ${mousePos.y}px, rgba(217, 119, 87, 0.12), transparent 60%)`,
           }}
         />
       )}

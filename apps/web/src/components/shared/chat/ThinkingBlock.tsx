@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Loader2, ChevronRight, Copy, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
@@ -62,12 +62,22 @@ export function ThinkingBlock({
   // userExpanded is null until user manually clicks toggle
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
   const [isCopied, setIsCopied] = useState(false);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
 
   const autoExpanded =
     isThinking ||
     (isStreaming ? Boolean(defaultExpanded && !hasAnswerStarted) : Boolean(defaultExpanded));
 
   const isExpanded = userExpanded !== null ? userExpanded : autoExpanded;
+
+  // Auto-scroll reasoning rail as new real-time thought tokens stream in
+  useEffect(() => {
+    if (!isThinking || !isExpanded) return;
+    const el = contentScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [thought, isThinking, isExpanded]);
 
   const handleToggle = () => {
     setUserExpanded(!isExpanded);
@@ -159,12 +169,20 @@ export function ThinkingBlock({
 
       {isExpanded && (
         <div
+          ref={contentScrollRef}
           data-testid={contentTestId || (testId ? `${testId}-content` : "reasoning-content")}
-          className="border-l border-stone-200/80 dark:border-zinc-800 pl-3 my-1.5 text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed select-text"
+          className="border-l border-stone-200/80 dark:border-zinc-800 pl-3 my-1.5 max-h-64 overflow-y-auto scrollbar-thin text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed select-text"
         >
-          {children ?? (
+          {children ? (
+            children
+          ) : thought.trim() ? (
             <AcademicMarkdownRenderer content={thought} isStreaming={isThinking} />
-          )}
+          ) : isThinking ? (
+            <div className="flex items-center gap-2 py-0.5 text-zinc-500 dark:text-zinc-400">
+              <span className="inline-block w-1.5 h-1.5 rounded-full bg-coral-500 animate-pulse shrink-0" />
+              <span>Đang khởi tạo ngữ cảnh và phân tích yêu cầu...</span>
+            </div>
+          ) : null}
         </div>
       )}
     </div>

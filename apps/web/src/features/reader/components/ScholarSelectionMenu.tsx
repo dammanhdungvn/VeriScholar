@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import {
   BookmarkPlus,
   Copy,
@@ -8,6 +8,7 @@ import {
   Sparkles,
   Loader2,
   Highlighter,
+  GripHorizontal,
 } from "lucide-react";
 import type { BoundingBox } from "@/types/api";
 import {
@@ -126,6 +127,17 @@ export function ScholarSelectionMenu({
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const translationRequestSeqRef = useRef<number>(0);
 
+  // Adaptive viewport clamping + drag & resize state (must stay ABOVE any early return to satisfy Rules of Hooks)
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const prevCoordKeyRef = useRef<string | null>(null);
+  const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const [clampOffset, setClampOffset] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const [popoverSize, setPopoverSize] = useState<{ width: number; height: number | null }>({
+    width: 320,
+    height: null,
+  });
+  const [isDraggingPopover, setIsDraggingPopover] = useState(false);
+
   useEffect(() => {
     return () => {
       if (timeoutRef.current) {
@@ -148,6 +160,74 @@ export function ScholarSelectionMenu({
     setRefineError(null);
     setNoteError(null);
   }, [selectedText]);
+
+  const recomputeClamp = useCallback(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const parent = el.offsetParent as HTMLElement | null;
+    if (!parent) return;
+    const pRect = parent.getBoundingClientRect();
+    const eRect = el.getBoundingClientRect();
+    if (pRect.width <= 0 || pRect.height <= 0 || eRect.width <= 0 || eRect.height <= 0) return;
+
+    const margin = 8;
+    let deltaX = 0;
+    let deltaY = 0;
+
+    if (eRect.left < pRect.left + margin) {
+      deltaX += pRect.left + margin - eRect.left;
+    } else if (eRect.right > pRect.right - margin) {
+      deltaX -= eRect.right - (pRect.right - margin);
+    }
+
+    if (eRect.top < pRect.top + margin) {
+      deltaY += pRect.top + margin - eRect.top;
+    } else if (eRect.bottom > pRect.bottom - margin) {
+      deltaY -= eRect.bottom - (pRect.bottom - margin);
+    }
+
+    if (Math.abs(deltaX) > 0.5 || Math.abs(deltaY) > 0.5) {
+      setClampOffset((prev) => ({
+        dx: prev.dx + deltaX,
+        dy: prev.dy + deltaY,
+      }));
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!selectedText || !coord) {
+      prevCoordKeyRef.current = null;
+      return;
+    }
+    const coordKey = `${coord.x}:${coord.y}`;
+    if (prevCoordKeyRef.current !== coordKey) {
+      prevCoordKeyRef.current = coordKey;
+      setDragOffset({ dx: 0, dy: 0 });
+      setClampOffset({ dx: 0, dy: 0 });
+      return;
+    }
+    recomputeClamp();
+  }, [
+    selectedText,
+    coord,
+    activePopover,
+    translatedText,
+    isTranslating,
+    translationError,
+    popoverSize.width,
+    popoverSize.height,
+    recomputeClamp,
+  ]);
+
+  useEffect(() => {
+    const el = menuRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      recomputeClamp();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [selectedText, coord, activePopover, recomputeClamp]);
 
   if (!selectedText || !coord) return null;
 
@@ -371,15 +451,123 @@ export function ScholarSelectionMenu({
     lang.toLowerCase().includes(langSearch.trim().toLowerCase())
   );
 
+  const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button, input, textarea")) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialDx = dragOffset.dx;
+    const initialDy = dragOffset.dy;
+    const el = menuRef.current;
+    const parent = el?.offsetParent as HTMLElement | null;
+    const startElRect = el?.getBoundingClientRect();
+    const parentRect = parent?.getBoundingClientRect();
+    const margin = 8;
+
+    setIsDraggingPopover(true);
+
+    const onMove = (moveEv: PointerEvent) => {
+      let nextDeltaX = moveEv.clientX - startX;
+      let nextDeltaY = moveEv.clientY - startY;
+
+      if (startElRect && parentRect && parentRect.width > 0 && parentRect.height > 0) {
+        const minDeltaX = parentRect.left + margin - startElRect.left;
+        const maxDeltaX = parentRect.right - margin - startElRect.right;
+        const minDeltaY = parentRect.top + margin - startElRect.top;
+        const maxDeltaY = parentRect.bottom - margin - startElRect.bottom;
+        if (minDeltaX <= maxDeltaX) {
+          nextDeltaX = Math.min(maxDeltaX, Math.max(minDeltaX, nextDeltaX));
+        }
+        if (minDeltaY <= maxDeltaY) {
+          nextDeltaY = Math.min(maxDeltaY, Math.max(minDeltaY, nextDeltaY));
+        }
+      }
+
+      setDragOffset({
+        dx: initialDx + nextDeltaX,
+        dy: initialDy + nextDeltaY,
+      });
+    };
+
+    const swallowMouseUp = (mouseEv: MouseEvent) => {
+      mouseEv.stopPropagation();
+    };
+
+    const onUp = () => {
+      setIsDraggingPopover(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setTimeout(() => {
+        document.removeEventListener("mouseup", swallowMouseUp, true);
+      }, 0);
+    };
+
+    document.addEventListener("mouseup", swallowMouseUp, true);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const popoverEl = e.currentTarget.parentElement as HTMLElement | null;
+    const startRect = popoverEl?.getBoundingClientRect();
+    const parent = menuRef.current?.offsetParent as HTMLElement | null;
+    const parentRect = parent?.getBoundingClientRect();
+
+    const startW = startRect?.width || popoverSize.width;
+    const startH = startRect?.height || popoverSize.height || 320;
+    const maxW = parentRect && parentRect.width > 0 ? Math.max(280, parentRect.width - 24) : 640;
+    const maxH = parentRect && parentRect.height > 0 ? Math.max(240, parentRect.height - 64) : 600;
+
+    const onMove = (moveEv: PointerEvent) => {
+      const nextW = Math.round(Math.min(maxW, Math.max(260, startW + (moveEv.clientX - startX))));
+      const nextH = Math.round(Math.min(maxH, Math.max(200, startH + (moveEv.clientY - startY))));
+      setPopoverSize({ width: nextW, height: nextH });
+    };
+
+    const swallowMouseUp = (mouseEv: MouseEvent) => {
+      mouseEv.stopPropagation();
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setTimeout(() => {
+        document.removeEventListener("mouseup", swallowMouseUp, true);
+      }, 0);
+    };
+
+    document.addEventListener("mouseup", swallowMouseUp, true);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
   return (
     <div
+      ref={menuRef}
       data-testid="scholar-selection-menu"
-      style={{ left: coord.x, top: coord.y }}
+      style={{
+        left: coord.x + dragOffset.dx + clampOffset.dx,
+        top: coord.y + dragOffset.dy + clampOffset.dy,
+      }}
       onMouseDown={(e) => e.stopPropagation()}
       onMouseUp={(e) => e.stopPropagation()}
       className={cn(
         "absolute z-40 -translate-x-1/2 flex flex-col items-center select-none",
-        placement === "bottom" ? "" : "-translate-y-full mb-2"
+        placement === "bottom" ? "" : "-translate-y-full mb-2",
+        isDraggingPopover && "cursor-grabbing"
       )}
     >
       {/* Primary Floating Selection Pill */}
@@ -464,14 +652,26 @@ export function ScholarSelectionMenu({
         </button>
       </div>
 
-      {/* Inline Translate Popover */}
+      {/* Inline Translate Popover (Adaptive, Draggable & Resizable within PDF Pane) */}
       {activePopover === "translate" && (
         <div
           data-testid="selection-translate-popover"
-          className="mt-1.5 w-72 rounded-xl bg-white dark:bg-[#201e1b] border border-[#e5dfd4] dark:border-[#38332c] shadow-2xl p-3 text-xs text-ink dark:text-zinc-100 space-y-2.5"
+          style={{
+            width: `${popoverSize.width}px`,
+            ...(popoverSize.height ? { height: `${popoverSize.height}px` } : {}),
+          }}
+          className="relative mt-1.5 max-w-[calc(100vw-24px)] max-h-[min(72vh,calc(100vh-140px))] rounded-xl bg-white dark:bg-[#201e1b] border border-[#e5dfd4] dark:border-[#38332c] shadow-2xl p-3 text-xs text-ink dark:text-zinc-100 flex flex-col gap-2.5 overflow-hidden"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-xs">Translate Excerpt</span>
+          <div
+            data-testid="translate-popover-drag-handle"
+            onPointerDown={handleDragStart}
+            title="Kéo để di chuyển trong vùng PDF"
+            className="flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing shrink-0 select-none pb-1 border-b border-hairline/50 dark:border-[#2e2b26]"
+          >
+            <div className="flex items-center gap-1.5">
+              <GripHorizontal className="w-3.5 h-3.5 text-muted/70" />
+              <span className="font-semibold text-xs">Translate Excerpt</span>
+            </div>
             <button
               type="button"
               data-testid="translate-popover-close"
@@ -488,10 +688,10 @@ export function ScholarSelectionMenu({
             value={langSearch}
             onChange={(e) => setLangSearch(e.target.value)}
             placeholder="Search languages..."
-            className="w-full px-2.5 py-1.5 rounded-lg bg-canvas dark:bg-[#161513] border border-hairline dark:border-[#332f29] text-xs outline-none focus:border-primary"
+            className="w-full shrink-0 px-2.5 py-1.5 rounded-lg bg-canvas dark:bg-[#161513] border border-hairline dark:border-[#332f29] text-xs outline-none focus:border-primary"
           />
 
-          <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+          <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto shrink-0">
             {filteredLanguages.map((lang) => (
               <button
                 key={lang}
@@ -510,24 +710,31 @@ export function ScholarSelectionMenu({
           </div>
 
           {isTranslating && (
-            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-soft/70 dark:bg-[#26231f] text-muted text-[11px]">
+            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-soft/70 dark:bg-[#26231f] text-muted text-[11px] shrink-0">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-primary shrink-0" />
               <span>Translating to {targetLang}...</span>
             </div>
           )}
 
           {translationError && (
-            <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px]">
+            <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px] shrink-0">
               {translationError}
             </div>
           )}
 
           {translatedText && !isTranslating && (
-            <div className="space-y-2 p-2.5 rounded-lg bg-surface-soft/80 dark:bg-[#26231f] border border-hairline dark:border-[#38332c]">
-              <p className="text-xs leading-relaxed text-ink dark:text-zinc-100 select-text">
-                {translatedText}
-              </p>
-              <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-hairline/60 dark:border-[#332f29]">
+            <div className="flex-1 min-h-0 flex flex-col gap-2 p-2.5 rounded-lg bg-surface-soft/80 dark:bg-[#26231f] border border-hairline dark:border-[#38332c]">
+              <div
+                className={cn(
+                  "flex-1 min-h-0 overflow-y-auto pr-1 scrollbar-thin",
+                  !popoverSize.height && "max-h-64"
+                )}
+              >
+                <p className="text-xs leading-relaxed text-ink dark:text-zinc-100 select-text whitespace-pre-wrap">
+                  {translatedText}
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-hairline/60 dark:border-[#332f29] shrink-0">
                 <button
                   type="button"
                   onClick={() => void handleCopyTranslation()}
@@ -556,6 +763,18 @@ export function ScholarSelectionMenu({
               </div>
             </div>
           )}
+
+          {/* Bottom-Right Resize Handle */}
+          <div
+            data-testid="translate-popover-resize-handle"
+            onPointerDown={handleResizeStart}
+            title="Kéo góc để thay đổi kích thước"
+            className="absolute bottom-0.5 right-0.5 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5 text-muted/60 hover:text-primary transition-colors select-none"
+          >
+            <svg viewBox="0 0 10 10" className="w-2.5 h-2.5 fill-none stroke-current" strokeWidth="1.5">
+              <path d="M9 3L3 9M9 6.5L6.5 9" strokeLinecap="round" />
+            </svg>
+          </div>
         </div>
       )}
 

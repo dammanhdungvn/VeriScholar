@@ -364,7 +364,7 @@ describe("KnowledgeGraphWorkspaceView Framed Split Layout & Camera Auto-Fit", ()
     renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     const panesCanvas = screen.getByTestId("graph-panes-canvas");
-    expect(panesCanvas.className).toContain("bg-[#ebe6dd]");
+    expect(panesCanvas.className).toContain("bg-[#f4f3ee]");
     expect(panesCanvas.className).toContain("dark:bg-[#0c0b0a]");
     expect(panesCanvas.className).toContain("md:p-1.5");
     expect(panesCanvas.className).toContain("min-h-0");
@@ -373,7 +373,7 @@ describe("KnowledgeGraphWorkspaceView Framed Split Layout & Camera Auto-Fit", ()
     const canvasCard = screen.getByTestId("graph-canvas-card");
     expect(canvasCard.className).toContain("rounded-xl");
     expect(canvasCard.className).toContain("md:border");
-    expect(canvasCard.className).toContain("bg-[#fbf9f5]");
+    expect(canvasCard.className).toContain("bg-[#faf9f5]");
     expect(canvasCard.className).toContain("dark:bg-[#141311]");
     expect(canvasCard.className).toContain("overflow-hidden");
     expect(canvasCard.contains(screen.getByTestId("knowledge-graph-canvas"))).toBe(true);

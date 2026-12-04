@@ -127,7 +127,6 @@ async def generate_concise_thread_title(
     try:
         resp_kwargs: dict[str, Any] = {
             "model": model,
-            "max_output_tokens": 24,
             "input": [
                 {"role": "developer", "content": developer_prompt},
                 {"role": "user", "content": user_content},

@@ -3,6 +3,7 @@ import type {
   FeedbackSummary,
 } from "@/features/feedback/api/feedbackApi";
 import type { QueuedQuoteItem } from "@/components/shared/chat/QuoteChipsBar";
+import type { TimelineEventItem } from "@/components/shared/chat/ExecutionTimeline";
 import type { UploadedAttachmentItem } from "@/features/attachments/api/attachmentsApi";
 
 export type SidebarState = "collapsed" | "expanded";
@@ -42,6 +43,8 @@ export interface ChatMessage {
   is_streaming?: boolean;
   thought?: string;
   thought_duration_seconds?: number;
+  timeline_events?: TimelineEventItem[];
+  worked_seconds?: number;
   citations?: CitationBadgeData[];
   presupposition_alert?: PresuppositionAlertData;
   feedback?: FeedbackSummary | null;
