@@ -451,6 +451,9 @@ async def test_generate_follow_up_suggestions_uses_llm_and_falls_back_on_error()
     assert "Multi-Head Attention" in sugs[0]
     assert all("VeriScholar" not in s and "hybrid search" not in s.lower() for s in sugs)
     mock_client.responses.create.assert_awaited_once()
+    call_kwargs = mock_client.responses.create.await_args.kwargs
+    # OpenAI Responses API requires 'json' in input when text.format.type == 'json_object'
+    assert "json" in str(call_kwargs.get("input", "")).lower()
 
     # Error fallback returns deterministic safe suggestions
     failing_client = SimpleNamespace(
@@ -465,3 +468,165 @@ async def test_generate_follow_up_suggestions_uses_llm_and_falls_back_on_error()
     )
     assert 2 <= len(fallback_sugs) <= 3
     assert all("Summary" not in s for s in fallback_sugs)
+
+
+def test_build_follow_up_suggestions_rejects_unaccented_vietnamese_starters_like_hai() -> None:
+    """Vietnamese sentence starters without diacritics (Hai, Ba, Tuy, Theo, Layer) must never become terms."""
+    from api.services.follow_up_service import build_follow_up_suggestions
+
+    sugs = build_follow_up_suggestions(
+        "nếu không có paper này thì sao?",
+        (
+            "Nếu ý bạn là nếu không có hai bài báo này thì sao, cần phân biệt giữa không có bài báo "
+            "và không có phương pháp. Hai khả năng không giống nhau: Transformer dùng Self-Attention "
+            "còn Layer normalization chuẩn hóa tín hiệu bên trong layer."
+        ),
+        workspace_type="reading",
+    )
+    joined = " | ".join(sugs)
+    assert "Hai" not in joined
+    assert "với Layer " not in joined
+    assert any("Transformer" in s or "Self-Attention" in s for s in sugs)
+
+    # Any plain TitleCase sentence-start Vietnamese word (e.g. 'Xin' in 'Xin lỗi...') must be
+    # rejected automatically even without a custom stopword entry, preserving real terms like RotatE.
+    graph_sugs = build_follow_up_suggestions(
+        "sao tôi không thấy 2 paper đó phát sáng",
+        (
+            "Xin lỗi, lúc trước tôi chỉ gợi ý tên bài mà chưa làm chúng phát sáng trên đồ thị. "
+            "Tôi đã làm nổi bật cả RotatE: Knowledge Graph Embedding và GraphRAG."
+        ),
+        workspace_type="graph",
+    )
+    graph_joined = " | ".join(graph_sugs)
+    assert "Xin" not in graph_joined
+    assert "RotatE" in graph_joined or "GraphRAG" in graph_joined
+
+
+def test_clsi_ensure_vector_t1_font_prevents_bitmap_pk_fonts() -> None:
+    """CLSI injects lmodern on the same line when [T1]{fontenc} has no vector font package."""
+    from api.services.clsi_latex_compiler import CLSILatexCompiler
+
+    tex_bitmap = (
+        "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\begin{document}Hi\\end{document}\n"
+    )
+    fixed = CLSILatexCompiler._ensure_vector_t1_font(tex_bitmap)
+    assert "\\usepackage[T1]{fontenc}\\usepackage{lmodern}" in fixed
+    # Line count must stay identical so SyncTeX coordinates never drift
+    assert fixed.count("\n") == tex_bitmap.count("\n")
+
+    tex_with_lmodern = (
+        "\\documentclass{article}\n"
+        "\\usepackage[T1]{fontenc}\n"
+        "\\usepackage{lmodern}\n"
+        "\\begin{document}Hi\\end{document}\n"
+    )
+    assert CLSILatexCompiler._ensure_vector_t1_font(tex_with_lmodern) == tex_with_lmodern
+
+
+def test_inline_followup_stream_filter_hides_trailer_and_extracts_followups() -> None:
+    """InlineFollowUpStreamFilter streams normal math ('n < d') immediately and hides trailer."""
+    from api.services.follow_up_service import (
+        InlineFollowUpStreamFilter,
+        strip_inline_follow_ups,
+    )
+
+    flt = InlineFollowUpStreamFilter()
+    chunks = [
+        "Self-attention nhanh hơn khi $n < d$. ",
+        "Kết luận ngắn gọn.\n<<",
+        "<FOLLOW_UP",
+        'S>>>["So sánh Self-Attention với RNN về độ phức tạp?", ',
+        '"LayerNorm đặt trước hay sau attention hiệu quả hơn?", ',
+        '"Hỏi về VeriScholar hybrid search?"]<<<END_FOLL',
+        "OW_UPS>>>",
+    ]
+    visible_parts = [flt.feed(c) for c in chunks]
+    rem, follow_ups = flt.finalize()
+    visible_parts.append(rem)
+    visible = "".join(visible_parts).rstrip()
+
+    assert visible == "Self-attention nhanh hơn khi $n < d$. Kết luận ngắn gọn."
+    assert "<<<FOLLOW_UPS>>>" not in visible
+    assert follow_ups == [
+        "So sánh Self-Attention với RNN về độ phức tạp?",
+        "LayerNorm đặt trước hay sau attention hiệu quả hơn?",
+    ]
+
+    clean, extracted = strip_inline_follow_ups(
+        'Câu trả lời đầy đủ.\n<<<FOLLOW_UPS>>>["So sánh ResNet với ViT?", '
+        '"Hạn chế chính của Swin?", "3DGS dùng khi nào?"]<<<END_FOLLOW_UPS>>>'
+    )
+    assert clean == "Câu trả lời đầy đủ."
+    assert extracted == [
+        "So sánh ResNet với ViT?",
+        "Hạn chế chính của Swin?",
+        "3DGS dùng khi nào?",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_speculative_followup_runner_zero_freeze_when_ready_or_pending() -> None:
+    """SpeculativeFollowUpRunner returns immediately if ready and never blocks event:done."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from api.services.follow_up_service import SpeculativeFollowUpRunner
+
+    # Case 1: Speculative task finishes BEFORE stream ends -> immediate 0ms result, no pending task
+    class _FastMockClient:
+        class _Responses:
+            async def create(self, **kwargs):
+                return SimpleNamespace(
+                    output_text=(
+                        '{"suggestions": ["So sánh ResNet với ViT khi ít dữ liệu?", '
+                        '"Swin Transformer giảm chi phí thế nào?", '
+                        '"Khi nào nên chọn CNN thay vì ViT?"]}'
+                    )
+                )
+
+        responses = _Responses()
+
+    fast_runner = SpeculativeFollowUpRunner(
+        "So sánh ResNet, ViT và Swin",
+        "graph",
+        defer=True,
+        client=_FastMockClient(),
+        min_chars=40,
+    )
+    fast_runner.feed("ResNet có inductive bias mạnh về tính cục bộ và tương đương dịch chuyển. ")
+    await asyncio.sleep(0.02)
+    immediate, pending = await fast_runner.resolve_for_done("Full final answer.")
+    assert pending is None
+    assert len(immediate) == 3
+
+    # Case 2: Speculative task still running at stream end -> returns [] + pending task (0ms block)
+    gate = asyncio.Event()
+
+    class _SlowMockClient:
+        class _Responses:
+            async def create(self, **kwargs):
+                await gate.wait()
+                return SimpleNamespace(
+                    output_text=(
+                        '{"suggestions": ["Phân tích thêm về Swin?", '
+                        '"So sánh độ phức tạp ViT và ResNet?"]}'
+                    )
+                )
+
+        responses = _Responses()
+
+    slow_runner = SpeculativeFollowUpRunner(
+        "So sánh ResNet và Swin",
+        "reading",
+        defer=True,
+        client=_SlowMockClient(),
+        min_chars=20,
+    )
+    slow_runner.feed("ResNet dùng tích chập cục bộ còn Swin dùng cửa sổ trượt.")
+    immediate2, pending2 = await slow_runner.resolve_for_done("Full answer.")
+    assert immediate2 == []
+    assert pending2 is not None and not pending2.done()
+    gate.set()
+    resolved = await pending2
+    assert len(resolved) == 2

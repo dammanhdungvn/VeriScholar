@@ -7,20 +7,46 @@ export interface MathRendererProps {
   className?: string;
 }
 
-export function MathRenderer({ math, block = false, className }: MathRendererProps) {
+const KATEX_CACHE_LIMIT = 500;
+const katexHtmlCache = new Map<string, string>();
+
+function renderCachedKatex(cleanMath: string, block: boolean): string {
+  const key = `${block ? "B" : "I"}:${cleanMath}`;
+  const cached = katexHtmlCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let rendered: string;
+  try {
+    rendered = katex.renderToString(cleanMath, {
+      displayMode: block,
+      throwOnError: false,
+      strict: "ignore",
+    });
+  } catch {
+    rendered = cleanMath;
+  }
+  if (katexHtmlCache.size >= KATEX_CACHE_LIMIT) {
+    const oldestKey = katexHtmlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      katexHtmlCache.delete(oldestKey);
+    }
+  }
+  katexHtmlCache.set(key, rendered);
+  return rendered;
+}
+
+export const MathRenderer = React.memo(function MathRenderer({
+  math,
+  block = false,
+  className,
+}: MathRendererProps) {
   const html = React.useMemo(() => {
     const cleanMath = math ? math.trim() : "";
     if (!cleanMath || cleanMath === "undefined") {
       return "";
     }
-    try {
-      return katex.renderToString(cleanMath, {
-        displayMode: block,
-        throwOnError: false,
-      });
-    } catch {
-      return cleanMath;
-    }
+    return renderCachedKatex(cleanMath, block);
   }, [math, block]);
 
   if (!html) return null;
@@ -40,4 +66,4 @@ export function MathRenderer({ math, block = false, className }: MathRendererPro
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
-}
+});

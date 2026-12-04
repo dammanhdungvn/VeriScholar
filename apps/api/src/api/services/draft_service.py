@@ -1662,7 +1662,7 @@ class DraftService:
             format_history_turn_content,
             update_attachments_summary_from_answer,
         )
-        from api.services.follow_up_service import generate_follow_up_suggestions
+        from api.services.follow_up_service import SpeculativeFollowUpRunner
 
         requested_quotes = list(quotes or [])
         current_turn_images: list[dict[str, Any]] = []
@@ -1876,6 +1876,21 @@ class DraftService:
 
                 # Stage 3: Retrieve Evidence (BibTeX Keys, @Mentions, Library Evidence)
                 current_stage = QC_STAGE_3_RETRIEVE_EVIDENCE
+                reasoning_trace_parts: list[str] = []
+                tl_writing_id = f"tl_draft_scan_{thread.id.hex[:8]}"
+                if not is_mock_db:
+                    yield {
+                        "type": "timeline_item",
+                        "event": "timeline_item",
+                        "data": {
+                            "id": tl_writing_id,
+                            "seq": 0,
+                            "group": "explore",
+                            "kind": "read",
+                            "title": "Scan LaTeX workspace, BibTeX & library evidence",
+                            "status": "running",
+                        },
+                    }
                 with active_tracing.retriever(
                     name=QC_STAGE_3_RETRIEVE_EVIDENCE,
                     input={
@@ -1939,7 +1954,34 @@ class DraftService:
                 compile_attempts = 0
                 final_answer = None
                 done_event: dict[str, Any] | None = None
-                reasoning_trace_parts: list[str] = []
+                inline_writing_follow_ups: list[str] = []
+                if not is_mock_db:
+                    w_out_lines: list[str] = []
+                    if pre_bib_keys:
+                        sample_keys = ", ".join(sorted(pre_bib_keys)[:6])
+                        w_out_lines.append(f"BibTeX keys ({len(pre_bib_keys)}): {sample_keys}")
+                    for ev_item in stage3_evidence[:2]:
+                        if isinstance(ev_item, dict):
+                            sn = " ".join(
+                                str(ev_item.get("snippet") or ev_item.get("content") or "").split()
+                            )[:130]
+                            if sn:
+                                w_out_lines.append(sn)
+                    tl_w_done = {
+                        "id": tl_writing_id,
+                        "seq": 0,
+                        "group": "explore",
+                        "kind": "read",
+                        "title": "Scan LaTeX workspace, BibTeX & library evidence",
+                        "status": "done",
+                        "matches_count": len(pre_bib_keys) + len(stage3_evidence),
+                        "output": "\n".join(w_out_lines) if w_out_lines else None,
+                    }
+                    yield {
+                        "type": "timeline_item",
+                        "event": "timeline_item",
+                        "data": tl_w_done,
+                    }
                 accumulated_reasoning_trace: str | None = None
                 accumulated_timeline_events: list[dict[str, Any]] = []
                 accumulated_source_attributions: list[dict[str, Any]] = []
@@ -1985,11 +2027,39 @@ class DraftService:
                         ):
                             run_kwargs["memory_bundle"] = memory_bundle
 
+                        defer_post_done = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+                        followup_client: Any | None = self.openai_client
+                        if followup_client is None and defer_post_done and not is_mock_db:
+                            try:
+                                from api.services.openai_client_factory import (
+                                    resolve_user_async_openai_client,
+                                )
+
+                                followup_client = await resolve_user_async_openai_client(
+                                    db=self.db,
+                                    user_id=user_id,
+                                    timeout=8.0,
+                                )
+                            except Exception:
+                                followup_client = None
+                        speculative_fu = SpeculativeFollowUpRunner(
+                            message,
+                            "writing",
+                            defer=defer_post_done,
+                            user_id=user_id,
+                            client=followup_client,
+                            ai_tracing=active_tracing,
+                        )
+
                         async for event in run_method(**run_kwargs):
                             ev_type = event.get("type") or event.get("event")
                             ev_data = event.get("data", {})
 
-                            if ev_type == "content_update":
+                            if ev_type == "delta":
+                                delta_txt = ev_data.get("text") or ev_data.get("content") or ""
+                                if delta_txt:
+                                    speculative_fu.feed(str(delta_txt))
+                            elif ev_type == "content_update":
                                 target_file = ev_data.get("target_file", "main.tex")
                                 content = ev_data.get("content", "")
                                 if target_file == "main.tex":
@@ -2122,6 +2192,11 @@ class DraftService:
                                     accumulated_source_attributions = extract_writing_attributions(
                                         tool_observations
                                     )
+                                raw_inline_fu = ev_data.get("inline_follow_ups")
+                                if isinstance(raw_inline_fu, list) and raw_inline_fu:
+                                    inline_writing_follow_ups = [
+                                        str(item) for item in raw_inline_fu if str(item).strip()
+                                    ]
                                 done_event = event
                                 continue
 
@@ -2195,14 +2270,15 @@ class DraftService:
                     assistant_msg_id = uuid4()
 
                     effective_answer = final_answer or "Hoàn thành."
-                    follow_up_suggestions = await generate_follow_up_suggestions(
-                        message,
-                        effective_answer,
-                        workspace_type="writing",
-                        user_id=user_id,
-                        db=self.db,
-                        ai_tracing=active_tracing,
-                    )
+                    follow_up_task: asyncio.Task[list[str]] | None = None
+                    if inline_writing_follow_ups:
+                        follow_up_suggestions = list(inline_writing_follow_ups)
+                        speculative_fu.cancel()
+                    else:
+                        (
+                            follow_up_suggestions,
+                            follow_up_task,
+                        ) = await speculative_fu.resolve_for_done(effective_answer, db=self.db)
                     persisted_quotes_metadata = requested_quotes if requested_quotes else None
                     updated_attachments_metadata: list[dict[str, Any]] | None = None
                     storage_paths_to_unlink: list[str] = []
@@ -2314,7 +2390,10 @@ class DraftService:
                         ),
                     ]
                     memory_compacted = False
-                    if not is_mock_db:
+
+                    async def _run_writing_memory_compaction() -> bool:
+                        if is_mock_db:
+                            return False
                         try:
                             compaction_client: Any = self.openai_client
                             if compaction_client is None:
@@ -2334,7 +2413,7 @@ class DraftService:
                                             base_url=getattr(settings, "OPENAI_BASE_URL", None),
                                         )
                                     )
-                            memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
+                            return await memory_svc.refresh_long_term_memory_if_needed(
                                 self.db,
                                 workspace="writing",
                                 thread_id=thread.id,
@@ -2345,6 +2424,10 @@ class DraftService:
                             )
                         except Exception as comp_err:
                             logger.warning("writing_memory_compaction_failed", error=str(comp_err))
+                            return False
+
+                    if not defer_post_done:
+                        memory_compacted = await _run_writing_memory_compaction()
 
                     if len(all_turns_after) > SHORT_TERM_TURNS:
                         memory_retained = bool(
@@ -2428,6 +2511,31 @@ class DraftService:
                 done_data["quotes_metadata"] = persisted_quotes_metadata
                 done_data["attachments_metadata"] = updated_attachments_metadata
                 yield done_event
+                if follow_up_task is not None:
+                    try:
+                        async_follow_ups = await follow_up_task
+                        if async_follow_ups:
+                            if not is_mock_db:
+                                try:
+                                    async with self._transaction():
+                                        assistant_msg.follow_up_suggestions = async_follow_ups
+                                except Exception as fu_db_err:
+                                    logger.warning(
+                                        "writing_followups_persist_failed", error=str(fu_db_err)
+                                    )
+                            yield {
+                                "event": "follow_ups",
+                                "type": "follow_ups",
+                                "data": {
+                                    "message_id": str(assistant_msg.id),
+                                    "follow_up_suggestions": async_follow_ups,
+                                },
+                            }
+                    except Exception as fu_err:
+                        logger.warning("writing_async_followups_failed", error=str(fu_err))
+
+                if defer_post_done:
+                    await _run_writing_memory_compaction()
                 logger.info(
                     "draft_stream_completed",
                     draft_id=str(draft_id),
@@ -2435,6 +2543,8 @@ class DraftService:
                     compile_attempts=compile_attempts,
                 )
             except Exception as exc:
+                if "speculative_fu" in locals():
+                    speculative_fu.cancel()
                 if created_new_thread and not is_mock_db:
                     try:
                         async with self._transaction():

@@ -6,6 +6,7 @@ import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRe
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import {
   AttachmentChipsBar,
+  ExecutionTimeline,
   findPrecedingUserPrompt,
   FollowUpSuggestionsBar,
   MessageActionBar,
@@ -98,7 +99,7 @@ export function DashboardChatStreamView({
       {/* 1. Scrollable Messages Stream */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-6 max-w-4xl w-full mx-auto scrollbar-none"
+        className="flex-1 overflow-y-auto px-3 sm:px-5 py-5 space-y-6 max-w-5xl w-full mx-auto scrollbar-none"
       >
         {messages.length === 0 && (
           <div
@@ -170,7 +171,7 @@ export function DashboardChatStreamView({
             );
             return (
               <div key={message.id} className="flex justify-end">
-                <div className="max-w-2xl px-4 sm:px-5 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs">
+                <div className="max-w-[90%] sm:max-w-[85%] px-4 sm:px-5 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs">
                   <div className="flex items-center gap-1.5 text-3xs font-sans text-muted dark:text-zinc-400 mb-1.5">
                     <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />
                     <span className="font-medium">Học giả</span>
@@ -196,7 +197,7 @@ export function DashboardChatStreamView({
           }
 
           return (
-            <div key={message.id} className="flex gap-3.5 max-w-3xl">
+            <div key={message.id} className="flex gap-2.5 sm:gap-3 w-full">
               {/* Socratic Avatar Emblem */}
               <div className="w-8 h-8 rounded-xl bg-coral-500/10 border border-coral-500/20 text-coral-600 dark:text-coral-400 flex items-center justify-center shrink-0 mt-1 shadow-2xs">
                 <Sparkles className="w-4 h-4" />
@@ -208,10 +209,19 @@ export function DashboardChatStreamView({
                   <span className="font-semibold text-ink dark:text-zinc-300 font-anthropic-sans">Socratic</span>
                 </div>
 
+                {/* Real-time Evidence & Tool Execution Trace */}
+                {message.timeline_events && message.timeline_events.length > 0 && (
+                  <ExecutionTimeline
+                    timelineEvents={message.timeline_events}
+                    isStreaming={Boolean(message.is_streaming)}
+                    workedSeconds={message.worked_seconds}
+                  />
+                )}
+
                 {/* Collapsible Reasoning / Thinking Tokens if available */}
-                {message.thought && (
+                {Boolean(message.thought && message.thought.trim()) && (
                   <ThinkingBlock
-                    thought={message.thought}
+                    thought={message.thought || ""}
                     isStreaming={Boolean(message.is_streaming)}
                     hasAnswerStarted={Boolean(message.content && message.content.length > 0)}
                     durationSeconds={message.thought_duration_seconds}
@@ -219,11 +229,14 @@ export function DashboardChatStreamView({
                 )}
 
                 {/* Pre-content Typing Wave Indicator */}
-                {message.is_streaming && !message.content && !message.thought && (
-                  <div className="py-1">
-                    <TypingWaveIndicator />
-                  </div>
-                )}
+                {message.is_streaming &&
+                  !message.content &&
+                  !message.thought &&
+                  (!message.timeline_events || message.timeline_events.length === 0) && (
+                    <div className="py-1">
+                      <TypingWaveIndicator />
+                    </div>
+                  )}
 
                 {/* Socratic Presupposition Alert if detected */}
                 {message.presupposition_alert && (

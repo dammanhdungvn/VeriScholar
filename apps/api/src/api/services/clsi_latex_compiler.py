@@ -45,6 +45,25 @@ class CLSILatexCompiler:
         return lock
 
     @staticmethod
+    def _ensure_vector_t1_font(tex: str) -> str:
+        """Prevent blurry Type 3 bitmap PK fonts when [T1]{fontenc} lacks a vector font."""
+        if not tex:
+            return tex
+        t1_pattern = re.compile(r"\\usepackage\[[^\]]*\bT1\b[^\]]*\]\{fontenc\}")
+        if not t1_pattern.search(tex):
+            return tex
+        vector_font_pattern = re.compile(
+            r"\\usepackage(?:\[[^\]]*\])?\{[^}]*\b("
+            r"lmodern|fontspec|mathptmx|newtxtext|times|palatino|mathpazo|libertine|"
+            r"charter|helvet|tgtermes|tgheros|kpfonts|stix|fourier|utopia|bera|arev"
+            r")\b[^}]*\}"
+        )
+        if vector_font_pattern.search(tex):
+            return tex
+        # Inject on the exact same line so SyncTeX line numbers remain unchanged.
+        return t1_pattern.sub(lambda m: f"{m.group(0)}\\usepackage{{lmodern}}", tex, count=1)
+
+    @staticmethod
     def detect_engine(main_tex: str) -> tuple[str, str]:
         """Detect whether pdflatex or xelatex is required.
 
@@ -214,6 +233,7 @@ class CLSILatexCompiler:
             main_tex,
             flags=re.IGNORECASE,
         )
+        sanitized_main_tex = self._ensure_vector_t1_font(sanitized_main_tex)
         main_tex_path = os.path.join(draft_dir, "main.tex")
         with open(main_tex_path, "w", encoding="utf-8") as f:
             f.write(sanitized_main_tex)

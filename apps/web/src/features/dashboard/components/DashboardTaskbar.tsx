@@ -525,7 +525,7 @@ function DashboardTaskbarContent({
       <aside
         aria-label="Main Navigation"
         className={cn(
-          "h-screen border-r border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fbf9f5] dark:bg-[#1c1b18] flex flex-col justify-between select-none transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] shrink-0 overflow-hidden",
+          "h-screen border-r border-[#e6e4dc] dark:border-[#2e2b26] bg-[#f4f3ee] dark:bg-[#1c1b18] flex flex-col justify-between select-none transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] shrink-0 overflow-hidden",
           isExpanded
             ? "w-72 lg:w-60 fixed inset-y-0 left-0 z-[60] shadow-2xl md:relative md:shadow-none"
             : "w-14 md:w-16 hidden md:flex md:relative z-30"
@@ -534,7 +534,7 @@ function DashboardTaskbarContent({
       {/* 1. Top Section */}
       <div className="flex-1 min-h-0 flex flex-col w-full overflow-hidden">
         {/* Top Header Row with Seamless Synchronized Transition */}
-        <div className="h-14 px-2 flex items-center border-b border-[#ece8df] dark:border-[#2a2824] relative overflow-hidden shrink-0">
+        <div className="h-14 px-2 flex items-center border-b border-[#e6e4dc] dark:border-[#2a2824] relative overflow-hidden shrink-0">
           {/* Collapsed State: Logo Button (Hover reveals Expand icon) */}
           <div
             className={`absolute inset-y-2 left-0 right-0 flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
@@ -548,7 +548,7 @@ function DashboardTaskbarContent({
               onClick={toggleSidebar}
               aria-label="Expand sidebar"
               title="Mở rộng thanh điều hướng"
-              className="group min-h-[44px] min-w-[44px] w-10 h-10 flex items-center justify-center rounded-xl transition-colors cursor-pointer relative text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#f2ece1] dark:hover:bg-[#262420] focus:outline-none"
+              className="group min-h-[44px] min-w-[44px] w-10 h-10 flex items-center justify-center rounded-xl transition-colors cursor-pointer relative text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#eae8e0] dark:hover:bg-[#262420] focus:outline-none"
             >
               <span className="flex items-center justify-center transition-transform group-hover:hidden">
                 <AcademicLogo size="sm" showWordmark={false} inverted={isDark} />
@@ -642,14 +642,21 @@ function DashboardTaskbarContent({
                 aria-label={item.label}
                 title={!isExpanded ? item.title : undefined}
                 className={cn(
-                  "w-full min-h-[44px] md:min-h-0 md:h-9 flex items-center rounded-xl text-xs font-anthropic-serif transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] cursor-pointer overflow-hidden focus:outline-none",
+                  "group w-full min-h-[44px] md:min-h-0 md:h-9 flex items-center rounded-xl text-xs font-anthropic-serif transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] cursor-pointer overflow-hidden focus:outline-none",
                   item.isActive
-                    ? "text-coral-700 dark:text-coral-300 font-bold"
-                    : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#f2ece1] dark:hover:bg-[#262420]"
+                    ? "bg-white dark:bg-transparent text-[#1f1e1d] dark:text-coral-700 font-semibold dark:font-bold shadow-[0_1px_2px_rgba(31,30,29,0.06)] dark:shadow-none border border-[#e6e4dc] dark:border-0"
+                    : "text-[#5e5d59] hover:text-[#1f1e1d] dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#eae8e0] dark:hover:bg-[#262420] border border-transparent dark:border-0"
                 )}
               >
                 <div className="w-10 min-h-[44px] md:min-h-0 md:h-9 shrink-0 flex items-center justify-center">
-                  <Icon className="w-4 h-4 text-coral-600 dark:text-coral-400 stroke-[2.2]" />
+                  <Icon
+                    className={cn(
+                      "w-4 h-4 stroke-[2.2] transition-colors",
+                      item.isActive
+                        ? "text-coral-600 dark:text-coral-400"
+                        : "text-[#5e5d59] group-hover:text-[#1f1e1d] dark:text-coral-400 dark:group-hover:text-coral-400"
+                    )}
+                  />
                 </div>
                 <div
                   className={`overflow-hidden whitespace-nowrap transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
@@ -679,7 +686,7 @@ function DashboardTaskbarContent({
         >
           {/* Divider between Actions & Recent Sessions */}
           <div className="px-2 py-1 shrink-0">
-            <div className="border-t border-[#ece8df] dark:border-[#2a2824]" />
+            <div className="border-t border-[#e6e4dc] dark:border-[#2a2824]" />
           </div>
 
           {/* Search & Filter Bar */}
@@ -691,7 +698,7 @@ function DashboardTaskbarContent({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search sessions..."
-                className="w-full pl-6 pr-2 py-1 rounded-lg bg-canvas dark:bg-[#141311] border border-hairline focus:border-coral-500 outline-none text-[11px] font-sans text-ink dark:text-zinc-200"
+                className="w-full pl-6 pr-2 py-1 rounded-lg bg-white dark:bg-[#141311] border border-[#e6e4dc] dark:border-hairline focus:border-coral-500 outline-none text-[11px] font-sans text-[#1f1e1d] dark:text-zinc-200"
               />
             </div>
             <div className="flex items-center justify-between text-[11px] pt-1 relative">
@@ -854,8 +861,8 @@ function DashboardTaskbarContent({
                             className={cn(
                               "w-full text-left flex items-center gap-2 px-3 py-2 pr-7 min-h-[44px] md:min-h-0 rounded-xl text-xs font-anthropic-serif font-semibold transition-colors cursor-pointer relative overflow-hidden focus:outline-none",
                               isActive
-                                ? "bg-white dark:bg-[#282622] text-ink dark:text-zinc-100 shadow-xs border border-[#e8e4dc] dark:border-[#38342e]"
-                                : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#24221e]"
+                                ? "bg-white dark:bg-[#282622] text-[#1f1e1d] dark:text-zinc-100 shadow-[0_1px_2px_rgba(31,30,29,0.05)] dark:shadow-xs border border-[#e6e4dc] dark:border-[#38342e]"
+                                : "text-[#5e5d59] hover:text-[#1f1e1d] dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-[#eae8e0] dark:hover:bg-[#24221e]"
                             )}
                           >
                             {isActive && (

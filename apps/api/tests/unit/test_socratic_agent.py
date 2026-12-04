@@ -98,9 +98,15 @@ async def test_socratic_agent_executes_tool_and_yields_citations_and_tokens():
         events.append(event)
 
     event_types = [e["type"] for e in events]
-    assert "reasoning" in event_types
+    assert "timeline_item" in event_types
     assert "citations" in event_types
     assert "token" in event_types
+    tl_done = [
+        e["data"]
+        for e in events
+        if e["type"] == "timeline_item" and e.get("data", {}).get("status") == "done"
+    ]
+    assert tl_done and "Ragas framework" in (tl_done[0].get("output") or "")
     # Verify citations have bounding box coordinates
     cit_event = next(e for e in events if e["type"] == "citations")
     assert cit_event["citations"][0]["bounding_boxes"] == [[0.1, 0.1, 0.9, 0.3, 1]]
@@ -242,9 +248,15 @@ async def test_socratic_agent_executes_get_paper_structure():
 
     assert structure_func.called
     types = [e["type"] for e in events]
-    assert "reasoning" in types
+    assert "timeline_item" in types
     assert "token" in types
     assert "done" in types
+    tl_done = [
+        e["data"]
+        for e in events
+        if e["type"] == "timeline_item" and e.get("data", {}).get("status") == "done"
+    ]
+    assert tl_done and "Introduction" in (tl_done[0].get("output") or "")
 
 
 @pytest.mark.asyncio

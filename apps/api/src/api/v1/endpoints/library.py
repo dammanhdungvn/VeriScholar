@@ -6,8 +6,10 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -1183,7 +1185,7 @@ async def stream_graph_chat(
         format_history_turn_content,
         update_attachments_summary_from_answer,
     )
-    from api.services.follow_up_service import generate_follow_up_suggestions
+    from api.services.follow_up_service import SpeculativeFollowUpRunner
 
     requested_quotes = list(request.quotes or [])
     current_turn_images: list[dict[str, Any]] = []
@@ -1307,23 +1309,50 @@ async def stream_graph_chat(
             long_term_digest_used=False,
         )
 
+        defer_post_done = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        follow_up_task: asyncio.Task[list[str]] | None = None
+        persisted_assistant_msg: GraphMessageModel | None = None
+        inline_follow_ups: list[str] = []
+        followup_client: Any | None = getattr(graph_rag_service, "openai_client", None)
+        if followup_client is None and defer_post_done and not is_mock:
+            try:
+                from api.services.openai_client_factory import (
+                    resolve_user_async_openai_client,
+                )
+
+                followup_client = await resolve_user_async_openai_client(
+                    db=db,
+                    user_id=current_user.id,
+                    timeout=8.0,
+                )
+            except Exception:
+                followup_client = None
+        speculative_fu = SpeculativeFollowUpRunner(
+            request.message,
+            "graph",
+            defer=defer_post_done,
+            user_id=current_user.id,
+            client=followup_client,
+            ai_tracing=active_tracing,
+        )
+
         async def _persist_turn(trace_span_obj: Any = None) -> bool:
             nonlocal persisted, persisted_ok, follow_up_suggestions, persisted_attachments_metadata
+            nonlocal follow_up_task, persisted_assistant_msg
             if persisted:
                 return persisted_ok
             persisted = True
 
             buffered_reasoning = "".join(reasoning_tokens).strip() or None
             buffered_content = "".join(content_tokens).strip() or final_answer or "Hoàn thành."
-            if not follow_up_suggestions:
-                follow_up_suggestions = await generate_follow_up_suggestions(
-                    request.message,
-                    buffered_content,
-                    workspace_type="graph",
-                    user_id=current_user.id,
-                    db=db,
-                    ai_tracing=active_tracing,
-                )
+            if inline_follow_ups:
+                follow_up_suggestions = list(inline_follow_ups)
+                speculative_fu.cancel()
+            else:
+                (
+                    follow_up_suggestions,
+                    follow_up_task,
+                ) = await speculative_fu.resolve_for_done(buffered_content, db=db)
             updated_attachments_metadata = (
                 await update_attachments_summary_from_answer(
                     db,
@@ -1403,9 +1432,11 @@ async def stream_graph_chat(
                     db.add(assistant_msg)
                     if hasattr(db, "commit"):
                         await db.commit()
+                persisted_assistant_msg = assistant_msg
                 persisted_ok = True
                 if (
-                    not hydrated_history
+                    not defer_post_done
+                    and not hydrated_history
                     and not is_mock
                     and is_placeholder_thread_title(getattr(thread, "title", None))
                     and hasattr(graph_rag_service, "maybe_autoname_graph_thread")
@@ -1596,6 +1627,21 @@ async def stream_graph_chat(
 
                 # Stage 3: Retrieve Evidence
                 current_stage = QC_STAGE_3_RETRIEVE_EVIDENCE
+                tl_graph_id = f"tl_graph_pre_{assistant_msg_id.hex[:8]}"
+                graph_q_preview = (normalized_query or request.message).strip()[:90]
+                if not is_mock:
+                    tl_g_start = {
+                        "id": tl_graph_id,
+                        "seq": 0,
+                        "group": "explore",
+                        "kind": "search",
+                        "title": f'Search Knowledge Graph: "{graph_q_preview}"',
+                        "status": "running",
+                    }
+                    yield (
+                        f"event: timeline_item\ndata: "
+                        f"{json.dumps(tl_g_start, ensure_ascii=False)}\n\n"
+                    )
                 with active_tracing.retriever(
                     name=QC_STAGE_3_RETRIEVE_EVIDENCE,
                     input={
@@ -1646,6 +1692,44 @@ async def stream_graph_chat(
                         "nodes_count": len(stage3_nodes),
                         "evidence_count": len(stage3_evidence),
                     }
+                    if not is_mock:
+                        node_labels = [
+                            str(n.get("label") or n.get("title") or "").strip()
+                            for n in stage3_nodes[:6]
+                            if isinstance(n, dict)
+                            and str(n.get("label") or n.get("title") or "").strip()
+                        ]
+                        ev_preview = ""
+                        for ev_item in stage3_evidence[:2]:
+                            if isinstance(ev_item, dict):
+                                sn = " ".join(
+                                    str(
+                                        ev_item.get("snippet") or ev_item.get("content") or ""
+                                    ).split()
+                                )[:130]
+                                if sn:
+                                    ev_preview = sn
+                                    break
+                        out_lines: list[str] = []
+                        if node_labels:
+                            out_lines.append("Nodes: " + " · ".join(node_labels))
+                        if ev_preview:
+                            out_lines.append(ev_preview)
+                        tl_g_done = {
+                            "id": tl_graph_id,
+                            "seq": 0,
+                            "group": "explore",
+                            "kind": "search",
+                            "title": f'Search Knowledge Graph: "{graph_q_preview}"',
+                            "status": "done",
+                            "matches_count": len(stage3_nodes) + len(stage3_evidence),
+                            "output": "\n".join(out_lines) if out_lines else None,
+                        }
+                        timeline_events.append(tl_g_done)
+                        yield (
+                            f"event: timeline_item\ndata: "
+                            f"{json.dumps(tl_g_done, ensure_ascii=False)}\n\n"
+                        )
 
                 # Stage 4: Generate Answer & Tools
                 current_stage = QC_STAGE_4_GENERATE_ANSWER
@@ -1716,7 +1800,9 @@ async def stream_graph_chat(
                             elif ev_name == "delta":
                                 dc = ev_data.get("content") or ""
                                 if dc:
-                                    content_tokens.append(str(dc))
+                                    dc_str = str(dc)
+                                    content_tokens.append(dc_str)
+                                    speculative_fu.feed(dc_str)
                             elif ev_name == "done":
                                 final_answer = ev_data.get("answer")
                                 if ev_data.get("reasoning_trace") and not reasoning_tokens:
@@ -1749,6 +1835,11 @@ async def stream_graph_chat(
                                                 stage3_nodes, stage3_evidence
                                             )
                                         )
+                                raw_inline_fu = ev_data.get("inline_follow_ups")
+                                if isinstance(raw_inline_fu, list) and raw_inline_fu:
+                                    inline_follow_ups = [
+                                        str(item) for item in raw_inline_fu if str(item).strip()
+                                    ]
                                 raw_followups = ev_data.get("follow_up_suggestions")
                                 if isinstance(raw_followups, list) and raw_followups:
                                     follow_up_suggestions = list(raw_followups)
@@ -1927,7 +2018,10 @@ async def stream_graph_chat(
                             turn_number=len(all_prior_turns) + 1,
                         ),
                     ]
-                    if not is_mock:
+
+                    async def _run_graph_memory_compaction() -> bool:
+                        if is_mock:
+                            return False
                         try:
                             from api.adapters.mock_llm import (
                                 resolve_openai_key_for_user,
@@ -1953,7 +2047,7 @@ async def stream_graph_chat(
                                         api_key=str(eff_key or ""),
                                         base_url=getattr(settings, "OPENAI_BASE_URL", None),
                                     )
-                            memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
+                            return await memory_svc.refresh_long_term_memory_if_needed(
                                 db,
                                 workspace="graph",
                                 thread_id=thread.id,
@@ -1964,6 +2058,10 @@ async def stream_graph_chat(
                             )
                         except Exception as comp_err:
                             logger.warning("graph_memory_compaction_failed", error=str(comp_err))
+                            return False
+
+                    if not defer_post_done:
+                        memory_compacted = await _run_graph_memory_compaction()
 
                     if len(all_turns_after) > SHORT_TERM_TURNS:
                         memory_retained = bool(
@@ -2017,6 +2115,8 @@ async def stream_graph_chat(
                         ev_data["source_attributions"] = source_attributions
                     if follow_up_suggestions:
                         ev_data["follow_up_suggestions"] = follow_up_suggestions
+                    else:
+                        ev_data["follow_up_suggestions"] = []
                     ev_data["quotes_metadata"] = persisted_quotes_metadata
                     ev_data["attachments_metadata"] = persisted_attachments_metadata
                     if persist_ok:
@@ -2025,7 +2125,52 @@ async def stream_graph_chat(
                     ev_data["thread_title"] = thread.title
                     serialized = json.dumps(ev_data, ensure_ascii=False, default=str)
                     yield f"event: {ev_name}\ndata: {serialized}\n\n"
+
+                if follow_up_task is not None:
+                    try:
+                        async_follow_ups = await follow_up_task
+                        if async_follow_ups:
+                            if persisted_assistant_msg is not None and persist_ok and not is_mock:
+                                try:
+                                    persisted_assistant_msg.follow_up_suggestions = async_follow_ups
+                                    await db.commit()
+                                except Exception as fu_db_err:
+                                    logger.warning(
+                                        "graph_followups_persist_failed", error=str(fu_db_err)
+                                    )
+                            fu_payload = json.dumps(
+                                {
+                                    "message_id": str(assistant_msg_id),
+                                    "follow_up_suggestions": async_follow_ups,
+                                },
+                                ensure_ascii=False,
+                            )
+                            yield f"event: follow_ups\ndata: {fu_payload}\n\n"
+                    except Exception as fu_err:
+                        logger.warning("graph_async_followups_failed", error=str(fu_err))
+
+                if defer_post_done:
+                    if (
+                        persisted_ok
+                        and not hydrated_history
+                        and not is_mock
+                        and is_placeholder_thread_title(getattr(thread, "title", None))
+                        and hasattr(graph_rag_service, "maybe_autoname_graph_thread")
+                    ):
+                        try:
+                            await graph_rag_service.maybe_autoname_graph_thread(
+                                db=db,
+                                thread=thread,
+                                user_id=current_user.id,
+                                user_prompt=request.message,
+                                assistant_excerpt=buffered_content,
+                                is_first_turn=True,
+                            )
+                        except Exception as title_exc:
+                            logger.warning("graph_thread_autoname_failed", error=str(title_exc))
+                    await _run_graph_memory_compaction()
             except Exception as exc:
+                speculative_fu.cancel()
                 stream_failed = True
                 if not is_mock and hasattr(db, "rollback"):
                     try:

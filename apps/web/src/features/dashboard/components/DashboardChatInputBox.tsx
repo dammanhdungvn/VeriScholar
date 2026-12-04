@@ -270,7 +270,7 @@ export function DashboardChatInputBox({
   const canSend = (hasText || hasFiles || hasQuotes || hasImages) && !isGenerating;
 
   return (
-    <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 select-text relative">
+    <div className="w-full max-w-5xl mx-auto px-3 sm:px-5 select-text relative">
       {/* Main Unified ChatGPT-style Chat Pill Box with Direct Drag & Drop */}
       <div
         data-testid="chat-input-pill-container"

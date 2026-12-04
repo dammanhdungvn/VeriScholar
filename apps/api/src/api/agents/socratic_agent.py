@@ -1143,9 +1143,22 @@ class SocraticAgent:
                     t_args = {}
 
                 if t_name == "retrieve_paper_evidence":
+                    q_preview = str(t_args.get("query") or "").strip()[:90]
+                    tl_id = f"tl_ev_{t_id[:8]}"
                     yield {
-                        "type": "reasoning",
-                        "content": "Đang đối chiếu tài liệu và trích xuất dẫn chứng...",
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "search",
+                            "title": (
+                                f'Search evidence: "{q_preview}"'
+                                if q_preview
+                                else "Search paper evidence"
+                            ),
+                            "status": "running",
+                        },
                     }
                     raw_chunks = await self._execute_retrieve_evidence(
                         t_args, session_id=session_id, document_ids=document_ids
@@ -1154,6 +1167,32 @@ class SocraticAgent:
                         raw_chunks=raw_chunks,
                         all_citations=all_citations,
                     )
+                    ev_lines: list[str] = []
+                    for ch in (raw_chunks or [])[:3]:
+                        if isinstance(ch, dict):
+                            pg = ch.get("page") or ch.get("page_number")
+                            sn = " ".join(
+                                str(ch.get("content") or ch.get("snippet") or "").split()
+                            )[:130]
+                            if sn:
+                                ev_lines.append(f"p.{pg}: {sn}" if pg else sn)
+                    yield {
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "search",
+                            "title": (
+                                f'Search evidence: "{q_preview}"'
+                                if q_preview
+                                else "Search paper evidence"
+                            ),
+                            "status": "done",
+                            "matches_count": len(raw_chunks or []),
+                            "output": "\n".join(ev_lines) if ev_lines else None,
+                        },
+                    }
                     yield {
                         "type": "citations",
                         "citations": list(all_citations),
@@ -1166,9 +1205,17 @@ class SocraticAgent:
                         }
                     )
                 elif t_name == "get_paper_structure":
+                    tl_id = f"tl_toc_{t_id[:8]}"
                     yield {
-                        "type": "reasoning",
-                        "content": "Đang đọc cấu trúc và mục lục bài báo...",
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "read",
+                            "title": "Read paper structure & outline",
+                            "status": "running",
+                        },
                     }
                     struct_res = await self._execute_get_structure(
                         t_args, session_id=session_id, document_ids=document_ids
@@ -1179,6 +1226,18 @@ class SocraticAgent:
                         tool_output_content = str(
                             struct_res or "Thông tin cấu trúc bài báo không khả dụng."
                         )
+                    yield {
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "read",
+                            "title": "Read paper structure & outline",
+                            "status": "done",
+                            "output": tool_output_content[:180],
+                        },
+                    }
 
                     function_outputs.append(
                         {
@@ -1189,13 +1248,34 @@ class SocraticAgent:
                     )
                 elif t_name == "inspect_paper_page_visual":
                     p_num = t_args.get("page_number", 1)
+                    tl_id = f"tl_vis_{t_id[:8]}"
                     yield {
-                        "type": "reasoning",
-                        "content": f"Đang kiểm tra trực quan trang {p_num} của bài báo...",
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "inspect_log",
+                            "title": f"Inspect page {p_num} visual",
+                            "status": "running",
+                        },
                     }
                     content, vis_usage, meta = await self._execute_inspect_page_visual(
                         t_args, session_id=session_id, document_ids=document_ids
                     )
+                    vis_preview = " ".join(str(content or "").split())[:180]
+                    yield {
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "inspect_log",
+                            "title": f"Inspect page {p_num} visual",
+                            "status": "done",
+                            "output": vis_preview or None,
+                        },
+                    }
                     tool_output_content = self._process_and_register_visual_citation(
                         content=content,
                         meta=meta,
@@ -1508,9 +1588,22 @@ class SocraticAgent:
                     t_args = {}
 
                 if t_name == "retrieve_paper_evidence":
+                    q_preview = str(t_args.get("query") or "").strip()[:90]
+                    tl_id = f"tl_ev_cc_{t_id[:8]}"
                     yield {
-                        "type": "reasoning",
-                        "content": "Đang đối chiếu tài liệu và trích xuất dẫn chứng...",
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "search",
+                            "title": (
+                                f'Search evidence: "{q_preview}"'
+                                if q_preview
+                                else "Search paper evidence"
+                            ),
+                            "status": "running",
+                        },
                     }
 
                     raw_chunks = await self._execute_retrieve_evidence(
@@ -1521,6 +1614,32 @@ class SocraticAgent:
                         raw_chunks=raw_chunks,
                         all_citations=all_citations,
                     )
+                    ev_lines_cc: list[str] = []
+                    for ch in (raw_chunks or [])[:3]:
+                        if isinstance(ch, dict):
+                            pg = ch.get("page") or ch.get("page_number")
+                            sn = " ".join(
+                                str(ch.get("content") or ch.get("snippet") or "").split()
+                            )[:130]
+                            if sn:
+                                ev_lines_cc.append(f"p.{pg}: {sn}" if pg else sn)
+                    yield {
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "search",
+                            "title": (
+                                f'Search evidence: "{q_preview}"'
+                                if q_preview
+                                else "Search paper evidence"
+                            ),
+                            "status": "done",
+                            "matches_count": len(raw_chunks or []),
+                            "output": "\n".join(ev_lines_cc) if ev_lines_cc else None,
+                        },
+                    }
 
                     # Emit citations event immediately
                     yield {
@@ -1537,9 +1656,17 @@ class SocraticAgent:
                     )
 
                 elif t_name == "get_paper_structure":
+                    tl_id = f"tl_toc_cc_{t_id[:8]}"
                     yield {
-                        "type": "reasoning",
-                        "content": "Đang đọc cấu trúc và mục lục bài báo...",
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "read",
+                            "title": "Read paper structure & outline",
+                            "status": "running",
+                        },
                     }
 
                     struct_res = await self._execute_get_structure(
@@ -1551,6 +1678,18 @@ class SocraticAgent:
                         tool_output_content = str(
                             struct_res or "Thông tin cấu trúc bài báo không khả dụng."
                         )
+                    yield {
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "read",
+                            "title": "Read paper structure & outline",
+                            "status": "done",
+                            "output": tool_output_content[:180],
+                        },
+                    }
 
                     messages.append(
                         {
@@ -1562,14 +1701,34 @@ class SocraticAgent:
 
                 elif t_name == "inspect_paper_page_visual":
                     p_num = t_args.get("page_number", 1)
+                    tl_id = f"tl_vis_cc_{t_id[:8]}"
                     yield {
-                        "type": "reasoning",
-                        "content": f"Đang kiểm tra trực quan trang {p_num} của bài báo...",
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "inspect_log",
+                            "title": f"Inspect page {p_num} visual",
+                            "status": "running",
+                        },
                     }
 
                     content, vis_usage, meta = await self._execute_inspect_page_visual(
                         t_args, session_id=session_id, document_ids=document_ids
                     )
+                    yield {
+                        "type": "timeline_item",
+                        "data": {
+                            "id": tl_id,
+                            "seq": _iteration + 2,
+                            "group": "explore",
+                            "kind": "inspect_log",
+                            "title": f"Inspect page {p_num} visual",
+                            "status": "done",
+                            "output": " ".join(str(content or "").split())[:180] or None,
+                        },
+                    }
 
                     tool_output_content = self._process_and_register_visual_citation(
                         content=content,
@@ -1676,12 +1835,6 @@ class SocraticAgent:
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn with tool calling and SSE streaming."""
         try:
-            # 1. Emit initial progress reasoning event
-            yield {
-                "type": "reasoning",
-                "content": "Đang phân tích câu hỏi và đối chiếu bài báo nghiên cứu...",
-            }
-
             has_responses = False
             if isinstance(self.openai_client, (MagicMock, AsyncMock)):
                 has_responses = "responses" in getattr(

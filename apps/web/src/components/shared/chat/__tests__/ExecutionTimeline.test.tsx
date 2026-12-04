@@ -214,4 +214,38 @@ describe("ExecutionTimeline", () => {
     const cmdRowBtn = screen.getByRole("button", { name: /Run latexmk/i });
     expect(cmdRowBtn.parentElement?.className).not.toContain("rounded-lg border");
   });
+
+  it("auto-displays concrete evidence output under explore items while streaming and toggles when finished", () => {
+    const events: TimelineEventItem[] = [
+      {
+        id: "tl-search-1",
+        group: "explore",
+        kind: "search",
+        title: 'Search paper: "RAG non-parametric memory updates"',
+        status: "done",
+        matches_count: 10,
+        output:
+          "p.1 · Abstract: RAG combines parametric seq2seq memory with a non-parametric Wikipedia index.\np.6 · Memory Updates: Replacing the index updates world knowledge without retraining.",
+      },
+    ];
+
+    const { rerender } = render(
+      <ExecutionTimeline timelineEvents={events} isStreaming={true} />
+    );
+
+    const outputBox = screen.getByTestId("timeline-explore-output-tl-search-1");
+    expect(outputBox).toBeInTheDocument();
+    expect(outputBox.textContent).toContain("p.1 · Abstract:");
+    expect(outputBox.textContent).toContain("Replacing the index updates world knowledge");
+
+    // After streaming ends, timeline collapses cleanly and can be expanded on click
+    rerender(
+      <ExecutionTimeline timelineEvents={events} isStreaming={false} workedSeconds={6} />
+    );
+    expect(screen.queryByTestId("timeline-explore-output-tl-search-1")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("execution-timeline-toggle"));
+    fireEvent.click(screen.getByText('Search paper: "RAG non-parametric memory updates"'));
+    expect(screen.getByTestId("timeline-explore-output-tl-search-1")).toBeInTheDocument();
+  });
 });

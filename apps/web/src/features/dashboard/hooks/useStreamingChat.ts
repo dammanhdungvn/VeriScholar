@@ -411,6 +411,10 @@ export function useStreamingChat({
               };
             }
             if (msg.id === assistantMsgId) {
+              const elapsedSec = Math.max(
+                1,
+                Math.round((Date.now() - streamStartTime) / 1000)
+              );
               return {
                 ...msg,
                 id: finalTurnId || msg.id,
@@ -419,6 +423,10 @@ export function useStreamingChat({
                 citations: citationsList.length > 0 ? citationsList : msg.citations,
                 thought_duration_seconds:
                   msg.thought_duration_seconds ?? latestThoughtDurationRef.current,
+                worked_seconds:
+                  msg.timeline_events && msg.timeline_events.length > 0
+                    ? msg.worked_seconds ?? elapsedSec
+                    : msg.worked_seconds,
                 followUpSuggestions: followUpSuggestions ?? msg.followUpSuggestions,
                 follow_up_suggestions: followUpSuggestions ?? msg.follow_up_suggestions,
               };
@@ -472,7 +480,36 @@ export function useStreamingChat({
             throw new Error(`SSE stream connection failed (${response.status}): ${errorText}`);
           },
           onmessage(ev) {
-            if (isCancelledRef.current || streamFinished) return;
+            if (isCancelledRef.current) return;
+
+            // Post-done asynchronous follow-up suggestions event (arrives ~1s after done)
+            if (ev.event === "follow_ups") {
+              try {
+                const parsed = JSON.parse(ev.data);
+                const asyncFollowUps = normalizeFollowUpSuggestions(
+                  parsed.follow_up_suggestions ?? parsed.data?.follow_up_suggestions
+                );
+                if (asyncFollowUps && asyncFollowUps.length > 0) {
+                  const targetTurnId =
+                    typeof parsed.turn_id === "string" && parsed.turn_id
+                      ? parsed.turn_id
+                      : serverTurnId;
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.id === assistantMsgId ||
+                      (targetTurnId && msg.turn_id === targetTurnId)
+                        ? { ...msg, follow_up_suggestions: asyncFollowUps }
+                        : msg
+                    )
+                  );
+                }
+              } catch {
+                // Ignore malformed follow_ups event
+              }
+              return;
+            }
+
+            if (streamFinished) return;
 
             // Direct check for [DONE] token or empty done event
             if (ev.data === "[DONE]" || ev.data === "DONE") {
@@ -519,7 +556,30 @@ export function useStreamingChat({
                   doneAttachmentsMetadata = parsedAttachments;
                 }
                 finishStream(true);
-                controller.abort();
+                if (!parsed.follow_ups_pending) {
+                  controller.abort();
+                }
+                return;
+              }
+
+              if (ev.event === "timeline_item" || parsed.type === "timeline_item") {
+                const tlItem = parsed.data && typeof parsed.data === "object" ? parsed.data : parsed;
+                if (tlItem && (tlItem.id || tlItem.title)) {
+                  setMessages((prev) =>
+                    prev.map((msg) => {
+                      if (msg.id !== assistantMsgId) return msg;
+                      const current = msg.timeline_events ? [...msg.timeline_events] : [];
+                      const existingIdx = current.findIndex((e) => e.id === tlItem.id);
+                      if (existingIdx >= 0) {
+                        current[existingIdx] = { ...current[existingIdx], ...tlItem };
+                      } else {
+                        current.push(tlItem);
+                      }
+                      current.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+                      return { ...msg, timeline_events: current };
+                    })
+                  );
+                }
                 return;
               }
 

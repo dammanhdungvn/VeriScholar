@@ -131,6 +131,8 @@ _NOISE_TERMS = frozenset(
         "images",
         "into",
         "key",
+        "layer",
+        "layers",
         "line",
         "log",
         "main",
@@ -215,26 +217,110 @@ _NOISE_TERMS = frozenset(
         "vbox",
         "cv",
         # Common Vietnamese sentence starters (unaccented or capitalized)
+        "ba",
         "bài",
         "bạn",
+        "ben",
+        "bên",
+        "bốn",
         "các",
+        "cach",
+        "cách",
+        "can",
+        "cần",
+        "chi",
+        "chỉ",
+        "chin",
+        "chính",
+        "cho",
+        "chung",
         "của",
+        "cung",
+        "cũng",
+        "cuoi",
+        "cuối",
+        "day",
+        "diem",
+        "điểm",
+        "do",
+        "đó",
+        "dung",
+        "đúng",
         "giữ",
+        "hai",
+        "hay",
         "hiện",
+        "hoac",
+        "hoặc",
+        "khac",
+        "khác",
         "khi",
         "không",
+        "kia",
         "kết",
+        "lam",
+        "làm",
+        "lon",
+        "lớn",
         "mình",
         "mô",
+        "moi",
+        "mới",
+        "mot",
+        "một",
+        "nam",
+        "năm",
+        "nay",
+        "này",
+        "nen",
+        "nên",
         "nếu",
+        "ngoai",
+        "ngoài",
+        "nhanh",
+        "nho",
+        "nhỏ",
+        "nhu",
+        "như",
+        "nhung",
+        "nhưng",
+        "những",
+        "noi",
+        "nói",
+        "phai",
+        "phải",
+        "phan",
+        "phần",
         "phiên",
+        "qua",
+        "rieng",
+        "riêng",
+        "sai",
         "sau",
+        "so",
         "tác",
+        "tam",
+        "tám",
+        "tang",
+        "tăng",
+        "thay",
+        "theo",
         "thư",
         "tóm",
+        "tot",
+        "tốt",
         "trong",
         "trên",
+        "tu",
+        "từ",
+        "tuy",
+        "van",
+        "vẫn",
         "với",
+        "xem",
+        "xet",
+        "xét",
+        "xin",
         "đã",
         "đây",
         "để",
@@ -302,10 +388,33 @@ def _normalize_term(raw_term: str) -> str | None:
     return term
 
 
+_PLAIN_TITLE_WORD_RE = re.compile(r"^[A-Z][a-z]+$")
+_SENTENCE_START_BEFORE_RE = re.compile(r"(?:^|[.!?\n:;—–\-]\s*)$")
+
+
+def _is_sentence_start_only_plain_word(term: str, text: str) -> bool:
+    """Reject single plain TitleCase words (e.g., 'Xin', 'Hai') that only appear at sentence starts.
+
+    Real domain terms are CamelCase ('RotatE', 'GraphRAG'), ALL-CAPS ('KG', 'GNN'), hyphenated
+    ('Self-Attention'), multi-word ('Layer Normalization'), or appear mid-sentence ('Transformer').
+    """
+    if not _PLAIN_TITLE_WORD_RE.match(term):
+        return False
+    occurrences = list(re.finditer(rf"(?<![\w\-]){re.escape(term)}(?![\w\-])", text))
+    if not occurrences:
+        return True
+    for occ in occurrences:
+        prefix = text[max(0, occ.start() - 4) : occ.start()]
+        if not _SENTENCE_START_BEFORE_RE.search(prefix):
+            return False
+    return True
+
+
 def _extract_focus_terms(question: str, answer: str) -> tuple[str | None, str | None]:
     """Extract up to two clean technical domain terms grounded primarily in the answer."""
     # Prioritize answer first so user command words (e.g., "Summary paper") never hijack primary.
     sources = [_clean_text(answer), _clean_text(question)]
+    combined_text = "\n".join(s for s in sources if s)
     seen_lower: set[str] = set()
     ranked: list[str] = []
 
@@ -315,6 +424,8 @@ def _extract_focus_terms(question: str, answer: str) -> tuple[str | None, str | 
         for match in _TERM_CANDIDATE_RE.finditer(text):
             normalized = _normalize_term(match.group(0))
             if not normalized:
+                continue
+            if _is_sentence_start_only_plain_word(normalized, combined_text):
                 continue
             lower = normalized.lower()
             if lower in seen_lower:
@@ -646,7 +757,7 @@ async def generate_follow_up_suggestions(
     db: Any | None = None,
     ai_tracing: Any | None = None,
     client: Any | None = None,
-    timeout_seconds: float = 5.0,
+    timeout_seconds: float = 8.0,
 ) -> list[str]:
     """Generate 3 contextual follow-up suggestions via LLM with Langfuse tracing and fast fallback.
 
@@ -713,7 +824,8 @@ async def generate_follow_up_suggestions(
     user_payload = (
         f"Workspace: {workspace_type}\n"
         f"User prompt: {clean_q[:400]}\n"
-        f"Assistant answer: {clean_a[:1200]}"
+        f"Assistant answer: {clean_a[:1200]}\n"
+        "Return the 3 follow-up suggestions as a JSON object."
     )
 
     dispatch = get_openai_dispatch_params(model_name, reasoning_effort="off")
@@ -721,7 +833,6 @@ async def generate_follow_up_suggestions(
         "model": model_name,
         "instructions": system_prompt,
         "input": user_payload,
-        "max_output_tokens": 220,
         "text": {"format": {"type": "json_object"}},
     }
     if "temperature" in dispatch:
@@ -743,31 +854,274 @@ async def generate_follow_up_suggestions(
                 timeout=timeout_seconds,
             )
             usage = extract_openai_usage(response)
-            gen_span.set_normalized_usage(usage)
+            if hasattr(gen_span, "set_normalized_usage"):
+                gen_span.set_normalized_usage(usage)
             raw_text = _extract_response_output_text(response)
-            gen_span.set_output(raw_text)
+            if hasattr(gen_span, "set_output"):
+                gen_span.set_output(raw_text)
 
             parsed = json.loads(raw_text) if raw_text else {}
-            raw_items = (
-                parsed.get("suggestions")
-                if isinstance(parsed, dict)
-                else parsed
-                if isinstance(parsed, list)
-                else []
-            )
+            if isinstance(parsed, dict):
+                raw_items = (
+                    parsed.get("suggestions")
+                    or parsed.get("follow_up_suggestions")
+                    or parsed.get("questions")
+                    or next((v for v in parsed.values() if isinstance(v, list)), [])
+                )
+            elif isinstance(parsed, list):
+                raw_items = parsed
+            else:
+                raw_items = []
             sanitized = _sanitize_llm_suggestions(raw_items)
             if len(sanitized) >= 2:
                 return sanitized[:3]
 
-            gen_span.mark_fallback(
-                reason="llm_followups_insufficient_valid_items",
-                error_code="FOLLOWUP_PARSE_FALLBACK",
+            if hasattr(gen_span, "mark_fallback"):
+                gen_span.mark_fallback(
+                    reason="llm_followups_insufficient_valid_items",
+                    error_code="FOLLOWUP_PARSE_FALLBACK",
+                )
+            logger.warning(
+                "llm_followups_insufficient_valid_items",
+                raw_preview=(raw_text or "")[:200],
             )
         except Exception as exc:
-            gen_span.mark_fallback(
-                reason=f"llm_followups_error: {type(exc).__name__}",
-                error_code="FOLLOWUP_LLM_ERROR",
-            )
-            logger.debug("llm_followups_generation_fallback", error=str(exc))
+            if hasattr(gen_span, "mark_fallback"):
+                gen_span.mark_fallback(
+                    reason=f"llm_followups_error: {type(exc).__name__}",
+                    error_code="FOLLOWUP_LLM_ERROR",
+                )
+            logger.warning("llm_followups_generation_fallback", error=str(exc))
 
     return build_follow_up_suggestions(question, answer, workspace_type=workspace_type)
+
+
+INLINE_FOLLOWUP_START = "<<<FOLLOW_UPS>>>"
+INLINE_FOLLOWUP_END = "<<<END_FOLLOW_UPS>>>"
+_INLINE_FOLLOWUP_BLOCK_RE = re.compile(
+    r"\s*<<<FOLLOW_UPS>>>(.*?)(?:<<<END_FOLLOW_UPS>>>|$)",
+    re.DOTALL,
+)
+
+INLINE_FOLLOWUP_PROMPT_INSTRUCTION = (
+    "\n\nINLINE FOLLOW-UP SUGGESTIONS (REQUIRED AT VERY END OF RESPONSE):\n"
+    "After finishing your complete answer, append a single compact hidden trailer on a new line "
+    "containing exactly 3 concise, high-value, context-specific follow-up questions in the exact "
+    "same language as your answer (keep standard English AI/CS technical terms when writing in "
+    "Vietnamese; each <= 85 characters, ending with '?'; never mention internal tools or "
+    "[Cite:...] tags):\n"
+    '<<<FOLLOW_UPS>>>["Question 1?", "Question 2?", "Question 3?"]<<<END_FOLLOW_UPS>>>'
+)
+
+
+def _parse_inline_followup_payload(raw_payload: str) -> list[str]:
+    """Parse JSON array or object payload inside <<<FOLLOW_UPS>>>...<<<END_FOLLOW_UPS>>>."""
+    text = (raw_payload or "").strip()
+    if not text:
+        return []
+    # Strip optional code fences if model wrapped the JSON
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text).strip()
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        # Try extracting first JSON array substring
+        start_idx = text.find("[")
+        end_idx = text.rfind("]")
+        if start_idx == -1 or end_idx <= start_idx:
+            return []
+        try:
+            parsed = json.loads(text[start_idx : end_idx + 1])
+        except Exception:
+            return []
+    if isinstance(parsed, dict):
+        raw_items = (
+            parsed.get("suggestions")
+            or parsed.get("follow_up_suggestions")
+            or parsed.get("questions")
+            or next((v for v in parsed.values() if isinstance(v, list)), [])
+        )
+    elif isinstance(parsed, list):
+        raw_items = parsed
+    else:
+        raw_items = []
+    return _sanitize_llm_suggestions(raw_items)
+
+
+def strip_inline_follow_ups(text: str) -> tuple[str, list[str]]:
+    """Strip any <<<FOLLOW_UPS>>> trailer from completed text and return (clean_text, followups)."""
+    if not text or INLINE_FOLLOWUP_START not in text:
+        return (text or "", [])
+    match = _INLINE_FOLLOWUP_BLOCK_RE.search(text)
+    if not match:
+        return (text, [])
+    follow_ups = _parse_inline_followup_payload(match.group(1))
+    clean_text = (text[: match.start()] + text[match.end() :]).rstrip()
+    return (clean_text, follow_ups)
+
+
+class InlineFollowUpStreamFilter:
+    """Zero-latency streaming filter that hides <<<FOLLOW_UPS>>>[...]<<<END_FOLLOW_UPS>>>.
+
+    Emits visible deltas immediately unless the trailing bytes could be a partial prefix of
+    `<<<FOLLOW_UPS>>>`. Never leaks the hidden trailer into the streamed answer.
+    """
+
+    def __init__(self) -> None:
+        self._pending: str = ""
+        self._in_trailer: bool = False
+        self._trailer_buf: str = ""
+
+    def feed(self, delta: str) -> str:
+        """Process one streamed token delta and return the visible text safe to emit now."""
+        if not delta:
+            return ""
+        if self._in_trailer:
+            self._trailer_buf += delta
+            return ""
+
+        combined = self._pending + delta
+        self._pending = ""
+
+        marker_idx = combined.find(INLINE_FOLLOWUP_START)
+        if marker_idx != -1:
+            visible = combined[:marker_idx]
+            self._in_trailer = True
+            self._trailer_buf = combined[marker_idx + len(INLINE_FOLLOWUP_START) :]
+            return visible
+
+        # Hold back only a trailing prefix that could start `<<<FOLLOW_UPS>>>`
+        max_prefix = min(len(combined), len(INLINE_FOLLOWUP_START) - 1)
+        hold_len = 0
+        for length in range(max_prefix, 0, -1):
+            if INLINE_FOLLOWUP_START.startswith(combined[-length:]):
+                hold_len = length
+                break
+        if hold_len > 0:
+            self._pending = combined[-hold_len:]
+            return combined[:-hold_len]
+        return combined
+
+    def finalize(self) -> tuple[str, list[str]]:
+        """Flush any held non-marker text and return (remaining_visible, extracted_follow_ups)."""
+        remaining = ""
+        if not self._in_trailer and self._pending:
+            remaining = self._pending
+            self._pending = ""
+        if not self._in_trailer:
+            return (remaining, [])
+        raw = self._trailer_buf
+        end_idx = raw.find(INLINE_FOLLOWUP_END)
+        if end_idx != -1:
+            raw = raw[:end_idx]
+        return (remaining, _parse_inline_followup_payload(raw))
+
+
+class SpeculativeFollowUpRunner:
+    """Runs follow-up generation in parallel mid-stream so `event: done` never stalls.
+
+    - Fires `generate_follow_up_suggestions(...)` in the background once the visible answer
+      reaches `min_chars` (default 320 chars) using the pre-resolved OpenAI client (`db=None`
+      so it never collides with the main request's `AsyncSession`).
+    - When the stream finishes (`resolve_for_done`):
+      * If `defer=False` (pytest): awaits synchronously and returns `(suggestions, None)`.
+      * If the speculative task already finished: returns `(suggestions, None)` -> 0ms freeze
+        AND 0ms chip latency.
+      * If still running: returns `([], task)` -> 0ms freeze on `event: done`, caller awaits
+        `task` after `event: done` and yields `event: follow_ups`.
+      * If never started (short answer < `min_chars`): launches task now and returns `([], task)`.
+    """
+
+    def __init__(
+        self,
+        question: str,
+        workspace_type: str,
+        *,
+        defer: bool,
+        user_id: UUID | str | None = None,
+        client: Any | None = None,
+        ai_tracing: Any | None = None,
+        min_chars: int = 140,
+    ) -> None:
+        self._question = question
+        self._workspace_type = workspace_type
+        self._defer = defer
+        self._user_id = user_id
+        self._client = client
+        self._ai_tracing = ai_tracing
+        self._min_chars = min_chars
+        self._accumulated: list[str] = []
+        self._accumulated_len: int = 0
+        self._task: asyncio.Task[list[str]] | None = None
+
+    def set_client(self, client: Any | None) -> None:
+        if client is not None and self._client is None:
+            self._client = client
+
+    def feed(self, delta: str) -> None:
+        """Record streamed visible text and launch speculative follow-ups once ready."""
+        if not delta or not self._defer or self._task is not None:
+            return
+        self._accumulated.append(delta)
+        self._accumulated_len += len(delta)
+        if self._accumulated_len >= self._min_chars and self._client is not None:
+            snapshot = "".join(self._accumulated)
+            self._task = asyncio.create_task(
+                generate_follow_up_suggestions(
+                    self._question,
+                    snapshot,
+                    workspace_type=self._workspace_type,
+                    user_id=self._user_id,
+                    db=None,
+                    ai_tracing=self._ai_tracing,
+                    client=self._client,
+                )
+            )
+
+    async def resolve_for_done(
+        self,
+        final_answer: str,
+        *,
+        db: Any | None = None,
+    ) -> tuple[list[str], asyncio.Task[list[str]] | None]:
+        """Return `(immediate_suggestions, pending_task)` without blocking `event: done`."""
+        if not self._defer:
+            suggestions = await generate_follow_up_suggestions(
+                self._question,
+                final_answer,
+                workspace_type=self._workspace_type,
+                user_id=self._user_id,
+                db=db if self._client is None else None,
+                ai_tracing=self._ai_tracing,
+                client=self._client,
+            )
+            return (suggestions, None)
+
+        if self._task is not None:
+            if self._task.done():
+                try:
+                    done_items = self._task.result()
+                    if done_items:
+                        return (done_items, None)
+                except Exception as exc:
+                    logger.warning("speculative_followups_task_failed", error=str(exc))
+                return ([], None)
+            return ([], self._task)
+
+        self._task = asyncio.create_task(
+            generate_follow_up_suggestions(
+                self._question,
+                final_answer,
+                workspace_type=self._workspace_type,
+                user_id=self._user_id,
+                db=db if self._client is None else None,
+                ai_tracing=self._ai_tracing,
+                client=self._client,
+            )
+        )
+        return ([], self._task)
+
+    def cancel(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()

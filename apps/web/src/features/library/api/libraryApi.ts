@@ -286,6 +286,11 @@ export const libraryApi = {
         follow_up_suggestions?: string[] | null;
         [key: string]: any;
       }) => void;
+      onFollowUps?: (data: {
+        message_id?: string;
+        follow_up_suggestions?: string[] | null;
+        [key: string]: any;
+      }) => void;
       onError?: (err: any) => void;
       signal?: AbortSignal;
     }
@@ -416,6 +421,14 @@ export const libraryApi = {
                     ? { ...data, ...data.data }
                     : data;
                 callbacks.onDone?.(donePayload);
+                break;
+              }
+              case "follow_ups": {
+                const followUpsPayload =
+                  data?.data && typeof data.data === "object"
+                    ? { ...data, ...data.data }
+                    : data;
+                callbacks.onFollowUps?.(followUpsPayload);
                 break;
               }
               case "error": {

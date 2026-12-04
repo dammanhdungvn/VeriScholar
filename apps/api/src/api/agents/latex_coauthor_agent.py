@@ -26,6 +26,10 @@ from api.core.config import (
     settings,
 )
 from api.services.ai_tracing_service import scrub_sensitive_text
+from api.services.follow_up_service import (
+    InlineFollowUpStreamFilter,
+    strip_inline_follow_ups,
+)
 from api.services.skill_manager import SkillManagerService, get_skill_manager
 
 if TYPE_CHECKING:
@@ -1493,6 +1497,7 @@ class LatexCoauthorAgent:
         previous_response_id: str | None = None
         compile_state: list[int] = [0]
         final_answer_tokens: list[str] = []
+        followup_filter = InlineFollowUpStreamFilter()
         seq_counter: list[int] = [0]
         timeline_events: list[dict[str, Any]] = []
         tool_observations: list[dict[str, Any]] = []
@@ -1646,16 +1651,18 @@ class LatexCoauthorAgent:
                                             "step_index": _iteration,
                                         },
                                     }
-                                turn_tokens.append(d["text"])
-                                yield {
-                                    "type": "delta",
-                                    "event": "delta",
-                                    "data": {
-                                        "content": d["text"],
-                                        "text": d["text"],
-                                        "message": d["text"],
-                                    },
-                                }
+                                visible_delta = followup_filter.feed(d["text"])
+                                if visible_delta:
+                                    turn_tokens.append(visible_delta)
+                                    yield {
+                                        "type": "delta",
+                                        "event": "delta",
+                                        "data": {
+                                            "content": visible_delta,
+                                            "text": visible_delta,
+                                            "message": visible_delta,
+                                        },
+                                    }
 
                         # Tool call added
                         if chunk_type == "response.output_item.added":
@@ -1938,16 +1945,33 @@ class LatexCoauthorAgent:
             if (work_dir / "references.bib").exists()
             else ""
         )
-        answer_text = (
+        rem_visible, inline_follow_ups = followup_filter.finalize()
+        if rem_visible:
+            final_answer_tokens.append(rem_visible)
+            yield {
+                "type": "delta",
+                "event": "delta",
+                "data": {
+                    "content": rem_visible,
+                    "text": rem_visible,
+                    "message": rem_visible,
+                },
+            }
+
+        raw_answer_text = (
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()
             or "Hoàn thành."
         )
+        answer_text, extra_fu = strip_inline_follow_ups(raw_answer_text)
+        answer_text = answer_text or "Hoàn thành."
+        if not inline_follow_ups and extra_fu:
+            inline_follow_ups = extra_fu
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
         source_attributions = self._build_source_attributions(tool_observations, client)
         from api.services.follow_up_service import build_follow_up_suggestions
 
-        follow_up_suggestions = build_follow_up_suggestions(
+        follow_up_suggestions = inline_follow_ups or build_follow_up_suggestions(
             message, answer_text, workspace_type="writing"
         )
 
@@ -1964,6 +1988,7 @@ class LatexCoauthorAgent:
                 "timeline_events": list(timeline_events),
                 "source_attributions": source_attributions,
                 "follow_up_suggestions": follow_up_suggestions,
+                "inline_follow_ups": inline_follow_ups,
                 "status": "completed",
             },
         }
@@ -2066,6 +2091,7 @@ class LatexCoauthorAgent:
         )
         compile_state: list[int] = [0]
         final_answer_tokens: list[str] = []
+        followup_filter = InlineFollowUpStreamFilter()
         seq_counter: list[int] = [0]
         timeline_events: list[dict[str, Any]] = []
         tool_observations: list[dict[str, Any]] = []
@@ -2313,16 +2339,33 @@ class LatexCoauthorAgent:
             if (work_dir / "references.bib").exists()
             else ""
         )
-        answer_text = (
+        rem_visible, inline_follow_ups = followup_filter.finalize()
+        if rem_visible:
+            final_answer_tokens.append(rem_visible)
+            yield {
+                "type": "delta",
+                "event": "delta",
+                "data": {
+                    "content": rem_visible,
+                    "text": rem_visible,
+                    "message": rem_visible,
+                },
+            }
+
+        raw_answer_text = (
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()
             or "Hoàn thành."
         )
+        answer_text, extra_fu = strip_inline_follow_ups(raw_answer_text)
+        answer_text = answer_text or "Hoàn thành."
+        if not inline_follow_ups and extra_fu:
+            inline_follow_ups = extra_fu
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
         source_attributions = self._build_source_attributions(tool_observations, client)
         from api.services.follow_up_service import build_follow_up_suggestions
 
-        follow_up_suggestions = build_follow_up_suggestions(
+        follow_up_suggestions = inline_follow_ups or build_follow_up_suggestions(
             message, answer_text, workspace_type="writing"
         )
 
@@ -2339,6 +2382,7 @@ class LatexCoauthorAgent:
                 "timeline_events": list(timeline_events),
                 "source_attributions": source_attributions,
                 "follow_up_suggestions": follow_up_suggestions,
+                "inline_follow_ups": inline_follow_ups,
                 "status": "completed",
             },
         }

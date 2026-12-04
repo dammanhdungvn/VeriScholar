@@ -139,7 +139,7 @@ export function UnifiedAssistantMessageList({
     <div
       ref={containerRef}
       className={cn(
-        "flex-1 overflow-y-auto px-4 sm:px-6 pt-5 pb-4 space-y-6 max-w-4xl w-full mx-auto scrollbar-none",
+        "flex-1 overflow-y-auto px-3 sm:px-5 pt-5 pb-4 space-y-6 max-w-5xl w-full mx-auto scrollbar-none",
         className
       )}
     >
@@ -166,7 +166,7 @@ export function UnifiedAssistantMessageList({
             <div key={message.id} className="flex justify-end">
               <div
                 data-testid={`user-bubble-${message.id}`}
-                className="max-w-2xl px-4 sm:px-5 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38342c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs select-text"
+                className="max-w-[90%] sm:max-w-[85%] px-4 sm:px-5 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38342c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs select-text"
               >
                 <div className="flex items-center gap-1.5 text-3xs font-sans text-muted dark:text-zinc-400 mb-1.5">
                   {userAvatar || <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />}
@@ -199,7 +199,7 @@ export function UnifiedAssistantMessageList({
         const effectiveWorkedSeconds = message.workedSeconds ?? message.worked_seconds;
 
         return (
-          <div key={message.id} className="flex gap-3.5 max-w-3xl">
+          <div key={message.id} className="flex gap-2.5 sm:gap-3 w-full">
             {/* Assistant Avatar Emblem */}
             <div className="w-8 h-8 rounded-xl bg-coral-500/10 border border-coral-500/20 text-coral-600 dark:text-coral-400 flex items-center justify-center shrink-0 mt-1 shadow-2xs">
               {assistantAvatar || <Sparkles className="w-4 h-4" />}

@@ -528,7 +528,7 @@ export function UnifiedAssistantComposer({
   const canSend = (hasText || hasQuotes || hasImages) && !disabled && !isGenerating;
 
   return (
-    <div className={cn("w-full max-w-3xl md:max-w-4xl mx-auto px-4 select-text relative", className)}>
+    <div className={cn("w-full max-w-5xl mx-auto px-3 sm:px-5 select-text relative", className)}>
       {/* Quick Action Chips above pill container */}
       {quickActionsSlot && <div className="mb-2 relative z-10">{quickActionsSlot}</div>}
 

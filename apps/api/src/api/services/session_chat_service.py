@@ -1139,7 +1139,8 @@ class SessionChatService:
             )
             history_block = "\n".join(history_lines) if history_lines else "(none)"
             user_prompt = (
-                f"CONVERSATION HISTORY:\n{history_block}\n\nUSER QUESTION:\n{stripped_query}"
+                f"CONVERSATION HISTORY:\n{history_block}\n\nUSER QUESTION:\n{stripped_query}\n\n"
+                "Return the result as a valid JSON object."
             )
 
             with self.ai_tracing.generation(
@@ -1157,31 +1158,45 @@ class SessionChatService:
                 },
             ) as gen_span:
                 try:
+                    rewrite_timeout = 5.0
                     client = self.openai_client or create_async_openai_client(
                         api_key=raw_key,
                         base_url=settings.OPENAI_BASE_URL,
-                        timeout=15.0,
+                        timeout=rewrite_timeout,
+                        max_retries=0,
+                        use_pool=False,
                     )
                     if hasattr(client, "responses") and hasattr(client.responses, "create"):
-                        resp = await client.responses.create(
-                            model=model,
-                            input=[
+                        rewrite_kwargs: dict[str, Any] = {
+                            "model": "gpt-6-luna",
+                            "input": [
                                 {"role": "developer", "content": system_prompt},
                                 {"role": "user", "content": user_prompt},
                             ],
-                            text={"format": {"type": "json_object"}},
-                            max_output_tokens=360,
+                            "text": {"format": {"type": "json_object"}},
+                        }
+                        fast_dispatch = get_openai_dispatch_params(
+                            "gpt-6-luna", reasoning_effort="off"
+                        )
+                        if "temperature" in fast_dispatch:
+                            rewrite_kwargs["temperature"] = fast_dispatch["temperature"]
+                        resp = await asyncio.wait_for(
+                            client.responses.create(**rewrite_kwargs),
+                            timeout=rewrite_timeout,
                         )
                         raw_content = str(getattr(resp, "output_text", "") or "").strip()
                     else:
-                        resp = await client.chat.completions.create(
-                            model=model,
-                            messages=[
-                                {"role": "system", "content": system_prompt},
-                                {"role": "user", "content": user_prompt},
-                            ],
-                            response_format={"type": "json_object"},
-                            **dispatch_params,
+                        resp = await asyncio.wait_for(
+                            client.chat.completions.create(
+                                model=model,
+                                messages=[
+                                    {"role": "system", "content": system_prompt},
+                                    {"role": "user", "content": user_prompt},
+                                ],
+                                response_format={"type": "json_object"},
+                                **dispatch_params,
+                            ),
+                            timeout=rewrite_timeout,
                         )
                         raw_content = (resp.choices[0].message.content or "").strip()
 
@@ -5218,7 +5233,11 @@ class SessionChatService:
             format_history_turn_content,
             update_attachments_summary_from_answer,
         )
-        from api.services.follow_up_service import generate_follow_up_suggestions
+        from api.services.follow_up_service import (
+            InlineFollowUpStreamFilter,
+            SpeculativeFollowUpRunner,
+            strip_inline_follow_ups,
+        )
 
         requested_attachment_ids = getattr(request, "attachment_ids", None) or []
         requested_quotes = list(getattr(request, "quotes", None) or [])
@@ -5691,6 +5710,30 @@ class SessionChatService:
 
             # Stage 3: Retrieve Evidence
             current_stage = QC_STAGE_3_RETRIEVE_EVIDENCE
+            tl_search_id = f"tl_search_{turn_id.hex[:8]}"
+            search_query_preview = (
+                (
+                    precomputed_query_bundle.english_query
+                    if precomputed_query_bundle and precomputed_query_bundle.english_query
+                    else ""
+                )
+                or condensed_query
+                or request.question
+            ).strip()[:100]
+            if can_use_llm and not is_test_env:
+                evt_tl_start = emit(
+                    "timeline_item",
+                    {
+                        "id": tl_search_id,
+                        "seq": 1,
+                        "group": "explore",
+                        "kind": "search",
+                        "title": f'Search paper: "{search_query_preview}"',
+                        "status": "running",
+                    },
+                )
+                if evt_tl_start:
+                    yield evt_tl_start
             selected_chunks: list[tuple[Any, float]] = []
             retrieved_chunks: list[dict[str, Any]] = []
             citations: list[dict[str, Any]] = []
@@ -5721,6 +5764,36 @@ class SessionChatService:
                         limit=retrieval_limit,
                         precomputed_bundle=precomputed_query_bundle,
                     )
+                    if can_use_llm and not is_test_env:
+                        preview_lines: list[str] = []
+                        for c_item in (citations or [])[:4]:
+                            if not isinstance(c_item, dict):
+                                continue
+                            p_num = c_item.get("page") or c_item.get("page_number")
+                            concept = str(c_item.get("concept_name") or "").strip()
+                            snip = " ".join(
+                                str(c_item.get("snippet") or c_item.get("content") or "").split()
+                            )[:140]
+                            if snip:
+                                prefix = f"p.{p_num}" if p_num else ""
+                                if concept and concept.lower() != prefix.lower():
+                                    prefix = f"{prefix} · {concept}" if prefix else concept
+                                preview_lines.append(f"{prefix}: {snip}" if prefix else snip)
+                        evt_tl_done = emit(
+                            "timeline_item",
+                            {
+                                "id": tl_search_id,
+                                "seq": 1,
+                                "group": "explore",
+                                "kind": "search",
+                                "title": f'Search paper: "{search_query_preview}"',
+                                "status": "done",
+                                "matches_count": len(retrieved_chunks),
+                                "output": "\n".join(preview_lines) if preview_lines else None,
+                            },
+                        )
+                        if evt_tl_done:
+                            yield evt_tl_done
                     if (
                         not crag_abstain
                         and can_use_llm
@@ -6117,6 +6190,7 @@ class SessionChatService:
                         )
                     )
 
+                inline_reading_follow_ups: list[str] = []
                 if should_use_llm:
                     gen_metadata: dict[str, Any] = {
                         "should_use_llm": should_use_llm,
@@ -6345,6 +6419,24 @@ class SessionChatService:
                             max_iters = _compute_socratic_max_tool_iterations(
                                 target_doc_ids, prefetched_evidence
                             )
+                            inline_fu_filter = InlineFollowUpStreamFilter()
+                            inline_reading_follow_ups: list[str] = []
+                            defer_post_done = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+                            speculative_client = (
+                                client
+                                if (has_llm_key or self.openai_client is not None)
+                                and hasattr(client, "responses")
+                                and type(client).__name__ != "LocalMockOpenAIClient"
+                                else None
+                            )
+                            speculative_fu = SpeculativeFollowUpRunner(
+                                request.question,
+                                "reading",
+                                defer=defer_post_done,
+                                user_id=user_id,
+                                client=speculative_client,
+                                ai_tracing=self.ai_tracing,
+                            )
                             async for agent_evt in agent.execute_turn(
                                 user_query=clean_question,
                                 session_id=str(session_id),
@@ -6382,6 +6474,12 @@ class SessionChatService:
                                         )
                                         if evt_th:
                                             yield evt_th
+                                elif evt_type == "timeline_item":
+                                    tl_data = agent_evt.get("data")
+                                    if isinstance(tl_data, dict):
+                                        evt_tl = emit("timeline_item", tl_data)
+                                        if evt_tl:
+                                            yield evt_tl
                                 elif evt_type == "citations":
                                     new_cits = agent_evt.get("citations", [])
                                     if new_cits:
@@ -6400,18 +6498,32 @@ class SessionChatService:
                                         if hint_cand and not bridge_hint_payload:
                                             bridge_hint_payload = hint_cand
                                         if tok_to_emit:
-                                            answer_parts.append(tok_to_emit)
-                                            tok_evt = emit("token", {"token": tok_to_emit})
-                                            if tok_evt:
-                                                yield tok_evt
+                                            visible_tok = inline_fu_filter.feed(tok_to_emit)
+                                            if visible_tok:
+                                                answer_parts.append(visible_tok)
+                                                speculative_fu.feed(visible_tok)
+                                                tok_evt = emit("token", {"token": visible_tok})
+                                                if tok_evt:
+                                                    yield tok_evt
                                 elif evt_type == "done":
+                                    rem_tok, extracted_inline_fu = inline_fu_filter.finalize()
+                                    if rem_tok:
+                                        answer_parts.append(rem_tok)
+                                        tok_evt = emit("token", {"token": rem_tok})
+                                        if tok_evt:
+                                            yield tok_evt
+                                    if extracted_inline_fu:
+                                        inline_reading_follow_ups = extracted_inline_fu
                                     if agent_evt.get("usage"):
                                         stream_usage = agent_evt["usage"]
                                     if agent_evt.get("citations"):
                                         citations = agent_evt["citations"]
                                     full_cnt = agent_evt.get("full_content", "")
                                     if full_cnt and not answer_parts:
-                                        answer_parts.append(full_cnt)
+                                        clean_full, extra_fu = strip_inline_follow_ups(full_cnt)
+                                        answer_parts.append(clean_full)
+                                        if not inline_reading_follow_ups and extra_fu:
+                                            inline_reading_follow_ups = extra_fu
                                 elif evt_type == "error":
                                     err_code_evt = str(agent_evt.get("code", "") or "")
                                     err_msg = str(agent_evt.get("message", "") or "")
@@ -6752,14 +6864,33 @@ class SessionChatService:
                 else:
                     persisted_citations = citations
 
-                follow_up_suggestions = await generate_follow_up_suggestions(
-                    request.question,
-                    final_answer,
-                    workspace_type="reading",
-                    user_id=user_id,
-                    db=self.db,
-                    ai_tracing=self.ai_tracing,
-                )
+                final_answer, extra_inline_fu = strip_inline_follow_ups(final_answer)
+                if not inline_reading_follow_ups and extra_inline_fu:
+                    inline_reading_follow_ups = extra_inline_fu
+                defer_post_done_stage5 = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+                follow_up_task: asyncio.Task[list[str]] | None = None
+                if inline_reading_follow_ups:
+                    follow_up_suggestions = list(inline_reading_follow_ups)
+                    if "speculative_fu" in locals():
+                        speculative_fu.cancel()
+                elif "speculative_fu" in locals():
+                    (
+                        follow_up_suggestions,
+                        follow_up_task,
+                    ) = await speculative_fu.resolve_for_done(final_answer, db=self.db)
+                else:
+                    fallback_runner = SpeculativeFollowUpRunner(
+                        request.question,
+                        "reading",
+                        defer=defer_post_done_stage5,
+                        user_id=user_id,
+                        client=None,
+                        ai_tracing=self.ai_tracing,
+                    )
+                    (
+                        follow_up_suggestions,
+                        follow_up_task,
+                    ) = await fallback_runner.resolve_for_done(final_answer, db=self.db)
                 persisted_quotes_metadata = requested_quotes if requested_quotes else None
                 updated_attachments_metadata = (
                     await update_attachments_summary_from_answer(
@@ -6772,11 +6903,15 @@ class SessionChatService:
                     else None
                 )
                 done_payload["follow_up_suggestions"] = follow_up_suggestions
+                if follow_up_task is not None:
+                    done_payload["follow_ups_pending"] = True
                 done_payload["quotes_metadata"] = persisted_quotes_metadata
                 done_payload["attachments_metadata"] = updated_attachments_metadata
 
                 persisted_ok = False
                 memory_compacted = False
+                turn_model: SessionTurnModel | None = None
+                deferred_reading_post_done: Any = None
                 if not stage4_hard_failed:
                     turn_model = SessionTurnModel(
                         id=turn_id,
@@ -6805,34 +6940,6 @@ class SessionChatService:
                         logger.error("failed_to_persist_session_turn", error=str(db_err))
                         await self._safe_db_rollback()
 
-                    if (
-                        resolved_thread is not None
-                        and len(history_turns) == 0
-                        and is_placeholder_thread_title(getattr(resolved_thread, "title", None))
-                    ):
-                        try:
-                            title_client = await resolve_user_async_openai_client(
-                                user_id=user_id,
-                                db=self.db,
-                                explicit_client=self.openai_client,
-                                timeout=15.0,
-                            )
-                            auto_title = await generate_concise_thread_title(
-                                request.question,
-                                final_answer[:400],
-                                client=title_client,
-                                model="gpt-6-luna",
-                            )
-                            resolved_thread.title = auto_title
-                            resolved_thread.updated_at = datetime.now(UTC)
-                            await self._safe_db_commit()
-                        except Exception as title_err:
-                            logger.warning(
-                                "reading_thread_autoname_failed",
-                                thread_id=str(active_thread_id),
-                                error=str(title_err),
-                            )
-
                     all_turns_after = [
                         *all_prior_turns,
                         TurnPair(
@@ -6841,26 +6948,63 @@ class SessionChatService:
                             turn_number=len(all_prior_turns) + 1,
                         ),
                     ]
-                    if active_thread_id is not None and db_is_async:
-                        compaction_client = (
-                            client
-                            if (has_llm_key or self.openai_client is not None)
-                            and hasattr(client, "responses")
-                            and type(client).__name__ != "LocalMockOpenAIClient"
-                            else None
-                        )
-                        try:
-                            memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
-                                self.db,
-                                workspace="reading",
-                                thread_id=active_thread_id,
-                                all_turns=all_turns_after,
-                                openai_client=compaction_client,
-                                model=resolved_model,
-                                trace_span=trace_span,
+
+                    async def _run_reading_post_done_tasks() -> bool:
+                        if (
+                            resolved_thread is not None
+                            and len(history_turns) == 0
+                            and is_placeholder_thread_title(getattr(resolved_thread, "title", None))
+                        ):
+                            try:
+                                title_client = await resolve_user_async_openai_client(
+                                    user_id=user_id,
+                                    db=self.db,
+                                    explicit_client=self.openai_client,
+                                    timeout=15.0,
+                                )
+                                auto_title = await generate_concise_thread_title(
+                                    request.question,
+                                    final_answer[:400],
+                                    client=title_client,
+                                    model="gpt-6-luna",
+                                )
+                                resolved_thread.title = auto_title
+                                resolved_thread.updated_at = datetime.now(UTC)
+                                await self._safe_db_commit()
+                            except Exception as title_err:
+                                logger.warning(
+                                    "reading_thread_autoname_failed",
+                                    thread_id=str(active_thread_id),
+                                    error=str(title_err),
+                                )
+                        if active_thread_id is not None and db_is_async:
+                            compaction_client = (
+                                client
+                                if (has_llm_key or self.openai_client is not None)
+                                and hasattr(client, "responses")
+                                and type(client).__name__ != "LocalMockOpenAIClient"
+                                else None
                             )
-                        except Exception as comp_err:
-                            logger.warning("reading_memory_compaction_failed", error=str(comp_err))
+                            try:
+                                return await memory_svc.refresh_long_term_memory_if_needed(
+                                    self.db,
+                                    workspace="reading",
+                                    thread_id=active_thread_id,
+                                    all_turns=all_turns_after,
+                                    openai_client=compaction_client,
+                                    model=resolved_model,
+                                    trace_span=trace_span,
+                                )
+                            except Exception as comp_err:
+                                logger.warning(
+                                    "reading_memory_compaction_failed", error=str(comp_err)
+                                )
+                        return False
+
+                    if not defer_post_done_stage5:
+                        memory_compacted = await _run_reading_post_done_tasks()
+                    else:
+                        deferred_reading_post_done = _run_reading_post_done_tasks
 
                     if len(all_turns_after) > SHORT_TERM_TURNS:
                         memory_retained = bool(
@@ -6914,7 +7058,36 @@ class SessionChatService:
             evt_done = emit("done", done_payload)
             if evt_done:
                 yield evt_done
+
+            if follow_up_task is not None:
+                try:
+                    async_follow_ups = await follow_up_task
+                    if async_follow_ups:
+                        if turn_model is not None and persisted_ok:
+                            try:
+                                turn_model.follow_up_suggestions = async_follow_ups
+                                await self._safe_db_commit()
+                            except Exception as fu_db_err:
+                                logger.warning(
+                                    "reading_followups_persist_failed",
+                                    error=str(fu_db_err),
+                                )
+                        evt_fu = emit(
+                            "follow_ups",
+                            {
+                                "turn_id": str(turn_id),
+                                "follow_up_suggestions": async_follow_ups,
+                            },
+                        )
+                        if evt_fu:
+                            yield evt_fu
+                except Exception as fu_err:
+                    logger.warning("reading_async_followups_failed", error=str(fu_err))
+
             yield "data: [DONE]\n\n"
+
+            if deferred_reading_post_done is not None:
+                await deferred_reading_post_done()
 
             trace_span.set_metadata(
                 {
@@ -6944,6 +7117,8 @@ class SessionChatService:
             trace_span.score(name="groundedness", value=1.0 if out_guard.is_grounded else 0.0)
             trace_span.score(name="citations_count", value=float(len(citations)))
         except Exception as exc:
+            if "speculative_fu" in locals():
+                speculative_fu.cancel()
             diag = classify_ai_pipeline_error(
                 exc,
                 stage=current_stage,

@@ -364,8 +364,10 @@ export function WritingAssistantPane({
       return;
     }
 
-    if (createdThreadDuringStreamRef.current === activeThreadIdState) {
-      createdThreadDuringStreamRef.current = null;
+    if (
+      abortControllerRef.current ||
+      createdThreadDuringStreamRef.current === activeThreadIdState
+    ) {
       return;
     }
 
@@ -688,7 +690,7 @@ export function WritingAssistantPane({
         role: "assistant",
         content: "",
         thought: "",
-        isThinkingActive: true,
+        isThinkingActive: false,
         is_streaming: true,
         isStreaming: true,
         created_at: new Date().toISOString(),
@@ -778,6 +780,13 @@ export function WritingAssistantPane({
             }
           },
           onReasoning: (reasoningText) => {
+            setMessages((prev) => {
+              const target = prev.find((m) => m.id === resolvedAssistantMsgId);
+              if (!target || target.isThinkingActive) return prev;
+              return prev.map((msg) =>
+                msg.id === resolvedAssistantMsgId ? { ...msg, isThinkingActive: true } : msg
+              );
+            });
             rafBuffer.enqueue("thought", reasoningText);
           },
           onReasoningDone: (payload) => {
@@ -878,6 +887,7 @@ export function WritingAssistantPane({
           },
           onComplete: async (data) => {
             rafBuffer.flushAll();
+            setAssisting(false);
             const prevId = resolvedAssistantMsgId;
             const nextId =
               typeof data?.message_id === "string" && data.message_id.trim()
@@ -999,20 +1009,45 @@ export function WritingAssistantPane({
               }
             }
 
-            // Refresh PDF preview if compilation succeeded, main_tex updated, or compile succeeded during turn
+            // Refresh PDF preview asynchronously without blocking chat completion UI
             const didTurnCompile = compiledDuringTurn || data?.compilation_status === "success";
             if ((didTurnCompile || data?.main_tex) && targetId) {
-              let refreshed = false;
-              if (refreshedPdfSinceLastEdit && compileRefreshPromise) {
-                refreshed = await compileRefreshPromise;
-              }
-              if (!refreshed) {
-                refreshed = await refreshPreviewPdf(targetId);
-              }
-              if (refreshed && didTurnCompile) {
-                setCompileResult(null);
-              }
+              void (async () => {
+                let refreshed = false;
+                if (refreshedPdfSinceLastEdit && compileRefreshPromise) {
+                  refreshed = await compileRefreshPromise;
+                }
+                if (!refreshed) {
+                  refreshed = await refreshPreviewPdf(targetId);
+                }
+                if (refreshed && didTurnCompile) {
+                  setCompileResult(null);
+                }
+              })();
             }
+          },
+          onFollowUps: (data: {
+            message_id?: string;
+            follow_up_suggestions?: string[] | null;
+          }) => {
+            const rawFollowUps = Array.isArray(data?.follow_up_suggestions)
+              ? data.follow_up_suggestions
+              : [];
+            const validFollowUps = rawFollowUps.filter(
+              (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+            );
+            if (validFollowUps.length === 0) return;
+            const targetId =
+              typeof data?.message_id === "string" && data.message_id
+                ? data.message_id
+                : resolvedAssistantMsgId;
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === targetId || msg.id === resolvedAssistantMsgId
+                  ? { ...msg, followUpSuggestions: validFollowUps }
+                  : msg
+              )
+            );
           },
           onError: (err) => {
             rafBuffer.flushAll();
@@ -1072,6 +1107,7 @@ export function WritingAssistantPane({
       );
       setAssisting(false);
       abortControllerRef.current = null;
+      createdThreadDuringStreamRef.current = null;
     }
 
     if (onSendAssistantPrompt) {

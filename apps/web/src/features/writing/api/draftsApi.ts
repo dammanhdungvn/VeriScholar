@@ -338,6 +338,11 @@ export const draftsApi = {
         follow_up_suggestions?: string[] | null;
         [key: string]: any;
       }) => void;
+      onFollowUps?: (data: {
+        message_id?: string;
+        follow_up_suggestions?: string[] | null;
+        [key: string]: any;
+      }) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
@@ -597,6 +602,15 @@ export const draftsApi = {
             callbacks.onComplete?.(payload);
           }
 
+          // Post-done async follow-up suggestions
+          if (evName === "follow_ups") {
+            const payload =
+              parsed.data && typeof parsed.data === "object"
+                ? { ...parsed, ...parsed.data }
+                : parsed;
+            callbacks.onFollowUps?.(payload);
+          }
+
           // Error
           if (evName === "error") {
             streamTerminatedCleanly = true;
@@ -642,6 +656,11 @@ export const draftsApi = {
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onComplete?: (data: {
         source_attributions?: SourceAttributionItem[] | null;
+        follow_up_suggestions?: string[] | null;
+        [key: string]: any;
+      }) => void;
+      onFollowUps?: (data: {
+        message_id?: string;
         follow_up_suggestions?: string[] | null;
         [key: string]: any;
       }) => void;
