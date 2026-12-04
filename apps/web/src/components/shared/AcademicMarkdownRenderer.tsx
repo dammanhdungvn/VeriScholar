@@ -525,7 +525,7 @@ function parseInlineCitationsAndMath(
   // 5. $...$ (inline math)
   // 6. \(...\) (LaTeX inline math)
   const regex =
-    /(\[\[[^\]]+\]\]|\[(?:cite|Cite):[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\d+(?:\s*,\s*\d+)+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
+    /(\[\[[^\]]+\]\]|\[(?:cite|Cite):[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\d+(?:\s*,\s*\d+)+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|(?!\\\))[^\n])+\\\))/g;
   const parts = text.split(regex);
   if (parts.length === 1) return text;
 

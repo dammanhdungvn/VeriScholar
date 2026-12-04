@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { libraryApi } from "../api/libraryApi";
 import type { TechnicalDeltaResponse } from "../types";
+import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { cn } from "@/lib/utils";
 
 export interface PaperDeltaDrawerProps {
@@ -210,9 +211,11 @@ export function PaperDeltaDrawer({
                 </div>
                 <span className="text-[10px] text-sky-400/80 font-sans">Mô hình cơ sở / Lý thuyết nền</span>
               </div>
-              <p className="text-xs text-zinc-200 leading-relaxed font-sans">
-                {deltaData.technical_delta.inherited_foundation}
-              </p>
+              <div className="text-xs text-zinc-200 leading-relaxed font-sans [&_p]:mb-0 [&_p]:text-xs [&_p]:text-zinc-200 [&_p]:leading-relaxed">
+                <AcademicMarkdownRenderer
+                  content={deltaData.technical_delta.inherited_foundation || ""}
+                />
+              </div>
             </section>
 
             {/* Card 2: Đột phá cốt lõi */}
@@ -229,9 +232,11 @@ export function PaperDeltaDrawer({
                 </div>
                 <span className="text-[10px] text-emerald-400/80 font-sans">Sai biệt kiến trúc cốt lõi</span>
               </div>
-              <p className="text-xs text-zinc-200 leading-relaxed font-sans">
-                {deltaData.technical_delta.breakthrough_delta}
-              </p>
+              <div className="text-xs text-zinc-200 leading-relaxed font-sans [&_p]:mb-0 [&_p]:text-xs [&_p]:text-zinc-200 [&_p]:leading-relaxed">
+                <AcademicMarkdownRenderer
+                  content={deltaData.technical_delta.breakthrough_delta || ""}
+                />
+              </div>
             </section>
 
             {/* Card 3: Điểm nghẽn chưa giải quyết */}
@@ -248,9 +253,11 @@ export function PaperDeltaDrawer({
                 </div>
                 <span className="text-[10px] text-amber-400/80 font-sans">Hạn chế còn mở</span>
               </div>
-              <p className="text-xs text-zinc-200 leading-relaxed font-sans">
-                {deltaData.technical_delta.unsolved_bottleneck}
-              </p>
+              <div className="text-xs text-zinc-200 leading-relaxed font-sans [&_p]:mb-0 [&_p]:text-xs [&_p]:text-zinc-200 [&_p]:leading-relaxed">
+                <AcademicMarkdownRenderer
+                  content={deltaData.technical_delta.unsolved_bottleneck || ""}
+                />
+              </div>
             </section>
 
             {/* Phả hệ học thuật liên quan */}
