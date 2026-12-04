@@ -25,7 +25,7 @@ import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import {
   AttachmentChipsBar,
   ContextualRecentChats,
-  ExecutionTimeline,
+  UnifiedReasoningTrace,
   findPrecedingUserPrompt,
   FollowUpSuggestionsBar,
   formatReadingQuoteSourceLabel,
@@ -58,7 +58,6 @@ import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRe
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import { DocumentGroundedSummaryCard } from "./DocumentGroundedSummaryCard";
 import { PresuppositionBanner } from "./PresuppositionBanner";
-import { SocraticThinkingBlock } from "./SocraticThinkingBlock";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
 import { DocumentTabBar } from "@/features/reader/components/DocumentTabBar";
 import { ViewportControls } from "@/features/reader/components/ViewportControls";
@@ -2366,18 +2365,17 @@ export function DashboardWorkspace({
                         <PresuppositionBanner alert={message.presupposition_alert} />
                       )}
 
-                      {/* Real-time Evidence & Tool Execution Trace */}
-                      {message.timeline_events && message.timeline_events.length > 0 && (
-                        <ExecutionTimeline
+                      {/* Unified Reasoning & Evidence Execution Trace */}
+                      {((message.timeline_events && message.timeline_events.length > 0) ||
+                        Boolean(message.thought && message.thought.trim())) && (
+                        <UnifiedReasoningTrace
+                          thought={message.thought || ""}
                           timelineEvents={message.timeline_events}
                           isStreaming={Boolean(message.is_streaming)}
+                          hasAnswerStarted={Boolean(message.content && message.content.length > 0)}
                           workedSeconds={message.worked_seconds}
+                          durationSeconds={message.thought_duration_seconds}
                         />
-                      )}
-
-                      {/* Native Model Reasoning Trace (only when real reasoning tokens exist) */}
-                      {Boolean(message.thought && message.thought.trim()) && (
-                        <SocraticThinkingBlock message={message} />
                       )}
 
                       {/* Minimal waiting indicator before first timeline item / thought / token */}

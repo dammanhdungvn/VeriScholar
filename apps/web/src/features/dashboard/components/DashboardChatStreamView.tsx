@@ -6,13 +6,12 @@ import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRe
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import {
   AttachmentChipsBar,
-  ExecutionTimeline,
+  UnifiedReasoningTrace,
   findPrecedingUserPrompt,
   FollowUpSuggestionsBar,
   MessageActionBar,
   normalizeQuotesMetadata,
   QuoteChipsBar,
-  ThinkingBlock,
   type QueuedQuoteItem,
 } from "@/components/shared/chat";
 import { normalizeAttachmentsMetadata } from "@/features/attachments/api/attachmentsApi";
@@ -209,21 +208,15 @@ export function DashboardChatStreamView({
                   <span className="font-semibold text-ink dark:text-zinc-300 font-anthropic-sans">Socratic</span>
                 </div>
 
-                {/* Real-time Evidence & Tool Execution Trace */}
-                {message.timeline_events && message.timeline_events.length > 0 && (
-                  <ExecutionTimeline
+                {/* Unified Reasoning & Evidence Execution Trace */}
+                {((message.timeline_events && message.timeline_events.length > 0) ||
+                  Boolean(message.thought && message.thought.trim())) && (
+                  <UnifiedReasoningTrace
+                    thought={message.thought || ""}
                     timelineEvents={message.timeline_events}
                     isStreaming={Boolean(message.is_streaming)}
-                    workedSeconds={message.worked_seconds}
-                  />
-                )}
-
-                {/* Collapsible Reasoning / Thinking Tokens if available */}
-                {Boolean(message.thought && message.thought.trim()) && (
-                  <ThinkingBlock
-                    thought={message.thought || ""}
-                    isStreaming={Boolean(message.is_streaming)}
                     hasAnswerStarted={Boolean(message.content && message.content.length > 0)}
+                    workedSeconds={message.worked_seconds}
                     durationSeconds={message.thought_duration_seconds}
                   />
                 )}

@@ -294,9 +294,12 @@ describe("GraphAssistantMultiThread", () => {
     );
 
     expect(await screen.findByText("Synthesized answer from graph.")).toBeInTheDocument();
-    expect(screen.getByText(/Thought for 6s/i)).toBeInTheDocument();
-    expect(screen.getByText(/Worked for 12s/i)).toBeInTheDocument();
+    const traceToggle = screen.getByRole("button", { name: /Thought for 12s/i });
+    expect(traceToggle).toBeInTheDocument();
     expect(screen.queryByTestId("react-tool-calls")).not.toBeInTheDocument();
+    fireEvent.click(traceToggle);
+    expect(screen.getByText("graph nodes")).toBeInTheDocument();
+    expect(screen.getByText("Evaluated 3 citation paths.")).toBeInTheDocument();
   });
 
   it("9. lists graph threads in header history switcher, switches thread, and resets to standby via + New Conversation", async () => {

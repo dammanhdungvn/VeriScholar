@@ -23,8 +23,7 @@ import {
 import { ReasoningPopover } from "@/features/dashboard/components/ReasoningPopover";
 import {
   WorkspaceThreadSwitcher,
-  ThinkingBlock,
-  ExecutionTimeline,
+  UnifiedReasoningTrace,
   FollowUpSuggestionsBar,
   type TimelineEventItem,
 } from "@/components/shared/chat";
@@ -276,23 +275,21 @@ const StudyAssistantMessageItem = React.memo(function StudyAssistantMessageItem(
       data-testid={`study-assistant-msg-${msg.id}`}
       className="space-y-2.5"
     >
-      {msg.timeline_events && msg.timeline_events.length > 0 && (
-        <ExecutionTimeline
+      {((msg.timeline_events && msg.timeline_events.length > 0) ||
+        Boolean(msg.reasoning_trace && msg.reasoning_trace.trim()) ||
+        (msg.isStreaming && !msg.content)) && (
+        <UnifiedReasoningTrace
+          thought={msg.reasoning_trace ?? ""}
           timelineEvents={msg.timeline_events}
           isStreaming={Boolean(msg.isStreaming)}
-          workedSeconds={msg.worked_seconds}
-        />
-      )}
-
-      {(Boolean(msg.reasoning_trace && msg.reasoning_trace.trim()) ||
-        (msg.isStreaming &&
-          !msg.content &&
-          (!msg.timeline_events || msg.timeline_events.length === 0))) && (
-        <ThinkingBlock
-          thought={msg.reasoning_trace ?? ""}
-          isStreaming={Boolean(msg.isStreaming)}
+          isThinkingActive={Boolean(
+            msg.isStreaming &&
+              !msg.content &&
+              (!msg.timeline_events || msg.timeline_events.length === 0)
+          )}
           hasAnswerStarted={Boolean(msg.content)}
-          title={
+          workedSeconds={msg.worked_seconds}
+          activeStatusLabel={
             msg.isStreaming && !msg.content && !msg.reasoning_trace
               ? msg.thinkingStage || "Synthesizing grounded notes..."
               : undefined

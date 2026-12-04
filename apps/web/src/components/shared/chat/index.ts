@@ -50,6 +50,11 @@ export {
 } from "./ExecutionTimeline";
 
 export {
+  UnifiedReasoningTrace,
+  type UnifiedReasoningTraceProps,
+} from "./UnifiedReasoningTrace";
+
+export {
   useRafStreamBuffer,
   type RafStreamBuffer,
   type RafStreamFlushHandler,
