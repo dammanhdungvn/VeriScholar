@@ -231,4 +231,34 @@ describe("PaperDeltaDrawer", () => {
       expect(screen.getByText("Breakthrough B")).toBeDefined();
     });
   });
+
+  it("renders inline LaTeX math (\\(...\\)) with KaTeX instead of raw delimiters across all 3 delta cards", () => {
+    const mathDeltaData = {
+      document_id: "doc-graphsage",
+      title: "Inductive Representation Learning on Large Graphs",
+      authors: ["Hamilton et al."],
+      publication_year: 2017,
+      technical_delta: {
+        inherited_foundation: "Mở rộng GCN với độ phức tạp \\(\\mathcal{O}(|E|)\\).",
+        breakthrough_delta: "Học hàm tổng hợp lân cận trên tập mẫu kích thước \\(S_k\\).",
+        unsolved_bottleneck:
+          "Lấy mẫu lân cận giới hạn chi phí nhưng không loại bỏ sự phình to của vùng tiếp nhận theo độ sâu: với fanout mỗi tầng là \\(S_k\\), số nút được xét có thể tăng theo \\(\\mathcal{O}(\\prod_{k=1}^{K} S_k)\\), còn duyệt đầy đủ lân cận trong đồ thị bậc trung bình \\(d\\) có thể đạt \\(\\mathcal{O}(d^K)\\).",
+      },
+    };
+
+    const { container } = render(
+      <PaperDeltaDrawer
+        isOpen={true}
+        onClose={() => {}}
+        documentId="doc-graphsage"
+        data={mathDeltaData}
+      />
+    );
+
+    // Raw LaTeX delimiters must NOT leak to the user
+    expect(container.textContent).not.toContain("\\(");
+    expect(container.textContent).not.toContain("\\)");
+    // All 6 inline LaTeX formulas across the 3 cards must be rendered via KaTeX
+    expect(container.querySelectorAll(".katex-html").length).toBeGreaterThanOrEqual(6);
+  });
 });
