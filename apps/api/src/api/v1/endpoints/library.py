@@ -1151,7 +1151,18 @@ async def stream_graph_chat(
         if not is_mock and hasattr(db, "refresh"):
             await db.refresh(thread)
 
-    effective_folder_id = request.folder_id if request.folder_id is not None else thread.folder_id
+    folder_id_explicitly_provided = "folder_id" in getattr(request, "model_fields_set", set())
+    if folder_id_explicitly_provided:
+        effective_folder_id = request.folder_id
+        if thread.folder_id != effective_folder_id:
+            thread.folder_id = effective_folder_id
+            if not is_mock:
+                if hasattr(db, "in_transaction") and db.in_transaction():
+                    await db.commit()
+                elif hasattr(db, "commit"):
+                    await db.commit()
+    else:
+        effective_folder_id = thread.folder_id
     effective_folder_name: str | None = (
         getattr(folder, "name", None) if folder is not None else None
     )
@@ -1172,7 +1183,7 @@ async def stream_graph_chat(
         format_history_turn_content,
         update_attachments_summary_from_answer,
     )
-    from api.services.follow_up_service import build_follow_up_suggestions
+    from api.services.follow_up_service import generate_follow_up_suggestions
 
     requested_quotes = list(request.quotes or [])
     current_turn_images: list[dict[str, Any]] = []
@@ -1305,8 +1316,13 @@ async def stream_graph_chat(
             buffered_reasoning = "".join(reasoning_tokens).strip() or None
             buffered_content = "".join(content_tokens).strip() or final_answer or "Hoàn thành."
             if not follow_up_suggestions:
-                follow_up_suggestions = build_follow_up_suggestions(
-                    request.message, buffered_content, workspace_type="graph"
+                follow_up_suggestions = await generate_follow_up_suggestions(
+                    request.message,
+                    buffered_content,
+                    workspace_type="graph",
+                    user_id=current_user.id,
+                    db=db,
+                    ai_tracing=active_tracing,
                 )
             updated_attachments_metadata = (
                 await update_attachments_summary_from_answer(

@@ -334,6 +334,14 @@ describe("SmartReferenceGuardAndResolution", () => {
         ref_index: 1,
         raw_text: "Ref 1",
         parsed_title: "Paper To Reextract",
+        access_status: "paywalled",
+        pdf_url: null,
+        is_in_session: false,
+      },
+      {
+        ref_index: 2,
+        raw_text: "Ref 2",
+        parsed_title: "Already Open Paper",
         access_status: "open_access_pdf",
         pdf_url: "https://example.com/initial.pdf",
         is_in_session: false,
@@ -387,6 +395,7 @@ describe("SmartReferenceGuardAndResolution", () => {
       expect(documentsApi.resolveReferences).toHaveBeenCalledWith(
         "doc-reextract",
         expect.objectContaining({
+          refIndices: [1],
           forceRefresh: true,
         })
       );

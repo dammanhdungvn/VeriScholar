@@ -2530,42 +2530,6 @@ export function DashboardWorkspace({
                 </div>
               )}
 
-              {effectiveOpenIds.length >= 2 && (
-                <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 mb-1.5 flex items-center">
-                  <button
-                    type="button"
-                    data-testid="reading-scope-pill"
-                    onClick={() =>
-                      setChatScopeMode(
-                        chatScopeMode === "multi_paper" ? "single_paper" : "multi_paper"
-                      )
-                    }
-                    aria-pressed={chatScopeMode === "single_paper"}
-                    title={
-                      chatScopeMode === "multi_paper"
-                        ? "Querying across all open papers (click to focus active paper)"
-                        : "Focused on active paper only (click to query all open papers)"
-                    }
-                    className={cn(
-                      "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-sans font-medium border transition-colors cursor-pointer select-none",
-                      chatScopeMode === "single_paper"
-                        ? "bg-coral-500/10 border-coral-500/40 text-coral-700 dark:text-coral-300"
-                        : "bg-white/90 dark:bg-[#22211e] border-[#e5dfd4] dark:border-[#38342e] text-ink-muted dark:text-zinc-300 hover:border-coral-500/50 hover:text-ink dark:hover:text-zinc-100"
-                    )}
-                  >
-                    <span>
-                      {chatScopeMode === "multi_paper"
-                        ? `All ${effectiveOpenIds.length} Papers`
-                        : `Active: ${
-                            (activeDocumentId && sessionPaperMeta[activeDocumentId]?.shortLabel) ||
-                            deriveShortPaperLabel(documentDetail?.title, documentDetail?.filename) ||
-                            "Current Paper"
-                          }`}
-                    </span>
-                  </button>
-                </div>
-              )}
-
               <DashboardChatInputBox
                 inputText={inputText}
                 onChangeText={onChangeText}
@@ -2579,6 +2543,42 @@ export function DashboardWorkspace({
                 onRemoveQuote={removeQueuedQuote}
                 onClearQuotes={clearQueuedQuotes}
                 onQuoteClick={handleQuoteClick}
+                leftToolbarSlot={
+                  effectiveOpenIds.length >= 2 ? (
+                    <button
+                      type="button"
+                      data-testid="reading-scope-pill"
+                      onClick={() =>
+                        setChatScopeMode(
+                          chatScopeMode === "multi_paper" ? "single_paper" : "multi_paper"
+                        )
+                      }
+                      aria-pressed={chatScopeMode === "single_paper"}
+                      title={
+                        chatScopeMode === "multi_paper"
+                          ? "Querying across all open papers — click to focus active paper only"
+                          : "Focused on active paper only — click to query all open papers"
+                      }
+                      className={cn(
+                        "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-sans font-medium border transition-colors cursor-pointer select-none max-w-[180px] truncate",
+                        chatScopeMode === "single_paper"
+                          ? "bg-coral-500/12 border-coral-500/40 text-coral-700 dark:text-coral-300"
+                          : "bg-black/[0.04] dark:bg-white/[0.06] border-transparent text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] hover:text-ink dark:hover:text-zinc-100"
+                      )}
+                    >
+                      <FileText className="w-3 h-3 shrink-0 opacity-75" />
+                      <span className="truncate">
+                        {chatScopeMode === "multi_paper"
+                          ? `All ${effectiveOpenIds.length} Papers`
+                          : `Active: ${
+                              (activeDocumentId && sessionPaperMeta[activeDocumentId]?.shortLabel) ||
+                              deriveShortPaperLabel(documentDetail?.title, documentDetail?.filename) ||
+                              "Current Paper"
+                            }`}
+                      </span>
+                    </button>
+                  ) : undefined
+                }
               />
             </div>
           </>

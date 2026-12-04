@@ -396,26 +396,32 @@ describe("Study Studio Workspace", () => {
     fireEvent.click(within(selectionBar).getByTestId("synthesize-trigger-btn"));
     const popover = screen.getByTestId("synthesize-options-popover");
 
-    // All 5 Format options visible
-    expect(within(popover).getByRole("button", { name: /80\/20 Study Guide/i })).toBeInTheDocument();
+    // All 5 Format options visible in the initially open Format drawer
+    expect(within(popover).getAllByRole("button", { name: /80\/20 Study Guide/i }).length).toBeGreaterThanOrEqual(1);
     expect(within(popover).getByRole("button", { name: /Literature Review Matrix/i })).toBeInTheDocument();
     expect(within(popover).getByRole("button", { name: /Math & Algorithm Breakdown/i })).toBeInTheDocument();
     expect(within(popover).getByRole("button", { name: /Active Recall & Defense Q&A/i })).toBeInTheDocument();
     expect(within(popover).getByRole("button", { name: /Research Gaps & Open Questions/i })).toBeInTheDocument();
 
-    // All 3 Depth pills visible
+    // Opening Depth drawer closes Format drawer and reveals Depth pills
+    fireEvent.click(within(popover).getByTestId("synthesize-drawer-depth"));
+    expect(within(popover).queryByRole("button", { name: /Literature Review Matrix/i })).not.toBeInTheDocument();
     expect(within(popover).getByRole("button", { name: /Executive Concise/i })).toBeInTheDocument();
-    expect(within(popover).getByRole("button", { name: /Balanced Academic/i })).toBeInTheDocument();
+    expect(within(popover).getAllByRole("button", { name: /Balanced Academic/i }).length).toBeGreaterThanOrEqual(1);
     expect(within(popover).getByRole("button", { name: /Deep Technical/i })).toBeInTheDocument();
+    fireEvent.click(within(popover).getByRole("button", { name: /Deep Technical/i }));
 
-    // All 3 Language pills visible
-    expect(within(popover).getByRole("button", { name: /^Auto$/i })).toBeInTheDocument();
+    // Opening Language drawer closes Depth drawer and reveals Language pills
+    fireEvent.click(within(popover).getByTestId("synthesize-drawer-language"));
+    expect(within(popover).queryByRole("button", { name: /Executive Concise/i })).not.toBeInTheDocument();
+    expect(within(popover).getAllByRole("button", { name: /Auto/i }).length).toBeGreaterThanOrEqual(1);
     expect(within(popover).getByRole("button", { name: /^English$/i })).toBeInTheDocument();
     expect(within(popover).getByRole("button", { name: /^Vietnamese$/i })).toBeInTheDocument();
-
-    // Select Deep Technical, English, and enter Custom Focus
-    fireEvent.click(within(popover).getByRole("button", { name: /Deep Technical/i }));
     fireEvent.click(within(popover).getByRole("button", { name: /^English$/i }));
+
+    // Opening Custom Focus drawer closes Language drawer and reveals Focus input
+    fireEvent.click(within(popover).getByTestId("synthesize-drawer-focus"));
+    expect(within(popover).queryByRole("button", { name: /^Vietnamese$/i })).not.toBeInTheDocument();
     const customFocusInput = within(popover).getByLabelText(/Custom Focus/i);
     fireEvent.change(customFocusInput, {
       target: { value: "Contrast KV-cache vs recurrent state memory" },

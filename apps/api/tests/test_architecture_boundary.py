@@ -271,6 +271,9 @@ def test_no_broken_relative_links_in_markdown():
     violations: list[str] = []
 
     for md_file in markdown_files:
+        # Skip third-party installed plugins (e.g., .agents/plugins/agy-fast/README*.md)
+        if ".agents/plugins/" in md_file.relative_to(ROOT_DIR).as_posix():
+            continue
         text = md_file.read_text(encoding="utf-8")
         text_no_code = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
         for match in link_re.finditer(text_no_code):

@@ -23,29 +23,46 @@ class EmbeddingService:
         self,
         api_key: str | SecretStr | None = None,
         base_url: str | None = None,
-        model: str = "text-embedding-3-small",
+        model: str | None = None,
         dimensions: int = 1536,
     ) -> None:
-        self.model = model
+        cfg_model = getattr(settings, "OPENAI_EMBEDDING_MODEL", None)
+        self.model = (
+            model
+            or (cfg_model if isinstance(cfg_model, str) and cfg_model.strip() else None)
+            or "text-embedding-3-small"
+        )
         self.dimensions = dimensions
 
-        # Resolve API key
+        # Resolve API key (prefer dedicated OPENAI_EMBEDDING_API_KEY so LLM_PROVIDER=azure
+        # can still reuse OpenAI embeddings when text-embedding-3-small is not deployed on Azure)
         resolved_key: str | None = None
         if api_key is not None:
             if isinstance(api_key, SecretStr):
                 resolved_key = api_key.get_secret_value()
             else:
                 resolved_key = str(api_key).strip()
-        elif settings.OPENAI_API_KEY is not None:
-            resolved_key = settings.OPENAI_API_KEY.get_secret_value()
+        else:
+            emb_key = getattr(settings, "OPENAI_EMBEDDING_API_KEY", None)
+            if isinstance(emb_key, SecretStr):
+                resolved_key = emb_key.get_secret_value()
+            elif isinstance(emb_key, str) and emb_key.strip():
+                resolved_key = emb_key.strip()
+            elif settings.OPENAI_API_KEY is not None:
+                resolved_key = settings.OPENAI_API_KEY.get_secret_value()
 
         if not resolved_key or not resolved_key.strip():
             raise ValueError("OpenAI API key is required for EmbeddingService")
 
         self.api_key = resolved_key.strip()
-        self.base_url = (
-            base_url or settings.OPENAI_BASE_URL or "https://api.openai.com/v1"
-        ).rstrip("/")
+        emb_base = getattr(settings, "OPENAI_EMBEDDING_BASE_URL", None)
+        resolved_base = (
+            base_url
+            or (emb_base if isinstance(emb_base, str) and emb_base.strip() else None)
+            or settings.OPENAI_BASE_URL
+            or "https://api.openai.com/v1"
+        )
+        self.base_url = resolved_base.rstrip("/")
 
     async def get_embedding(self, text: str) -> list[float]:
         """Compute 1536-dimensional embedding vector for a single text."""

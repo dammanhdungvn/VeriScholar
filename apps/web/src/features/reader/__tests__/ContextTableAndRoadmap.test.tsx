@@ -170,7 +170,7 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
     // Column 1: Document details
     expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
     expect(screen.getByText(/\[1\]/i)).toBeInTheDocument();
-    expect(screen.getByText(/arXiv: 1706\.03762/i)).toBeInTheDocument();
+    expect(screen.queryByText(/arXiv: 1706\.03762/i)).not.toBeInTheDocument();
 
     // Column 2: Authors
     expect(screen.getByText("Vaswani et al.")).toBeInTheDocument();
@@ -186,12 +186,14 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
     // Ref 2 (in session) -> IN SESSION takes precedence
     expect(screen.getByText("IN SESSION")).toBeInTheDocument();
 
-    // Column 5: Action buttons
+    // Column 5: Action buttons (icon-only for compact table density, accessible via aria-label)
     const ingestButtons = screen.getAllByRole("button", { name: /Ingest/i });
     expect(ingestButtons.length).toBeGreaterThan(0);
+    ingestButtons.forEach((btn) => expect(btn.textContent?.trim()).toBe(""));
 
     const removeButtons = screen.getAllByRole("button", { name: /Remove/i });
     expect(removeButtons.length).toBeGreaterThan(0);
+    removeButtons.forEach((btn) => expect(btn.textContent?.trim()).toBe(""));
 
     // External link
     const links = screen.getAllByRole("link");
@@ -230,13 +232,13 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
     expect(screen.getByText("Paper Title 10")).toBeInTheDocument();
     expect(screen.queryByText("Paper Title 11")).not.toBeInTheDocument();
 
-    // Pagination info
-    expect(screen.getByTestId("ref-pagination-info")).toHaveTextContent(
-      /Showing 1 to 10 of 25 references/i
-    );
+    // Compact pagination info & icon-only Prev/Next (no redundant footer Close button)
+    expect(screen.getByTestId("ref-pagination-info")).toHaveTextContent(/1–10\s*\/\s*25/);
+    expect(screen.queryByTestId("close-drawer-footer-btn")).not.toBeInTheDocument();
 
-    // Click Next
+    // Click Next (icon-only)
     const nextBtn = screen.getByTestId("ref-pagination-next");
+    expect(nextBtn.textContent?.trim()).toBe("");
     fireEvent.click(nextBtn);
 
     // Page 2 shows Paper Title 11 to 20

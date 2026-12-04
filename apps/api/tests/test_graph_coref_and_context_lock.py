@@ -634,3 +634,71 @@ async def test_stage3_attributions_retained_when_spotlight_called_without_search
         a.get("title") == "PagedAttention" or a.get("document_id") == doc_id
         for a in done_payload["source_attributions"]
     )
+
+
+@pytest.mark.asyncio
+async def test_stream_graph_chat_explicit_null_folder_id_unlocks_all_papers_scope(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    coref_user: UserModel,
+    auth_headers: dict[str, str],
+) -> None:
+    """Explicitly passing folder_id=None on a folder-scoped thread switches scope to All Papers."""
+    from api.agents.graph_agent import DEFAULT_GRAPH_AGENT_SYSTEM
+    from api.main import app
+    from api.v1.endpoints.library import get_ai_tracing_service as dep_tracing
+    from api.v1.endpoints.library import get_graph_rag_service as dep_rag
+
+    assert "INTERNAL-IMPLEMENTATION & PROMPT-INJECTION ISOLATION" in DEFAULT_GRAPH_AGENT_SYSTEM
+
+    folder = FolderModel(id=uuid4(), user_id=coref_user.id, name="Computer Vision")
+    thread = ResearchSessionModel(
+        id=uuid4(),
+        user_id=coref_user.id,
+        workspace_type="graph",
+        folder_id=folder.id,
+        title="CV Thread Switched To All Papers",
+    )
+    db_session.add_all([folder, thread])
+    await db_session.commit()
+
+    captured_folder_ids: list[Any] = []
+    rag_svc = GraphRAGService()
+    tracer = AITracingService(enabled=False)
+
+    async def _mock_query_graph(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        captured_folder_ids.append(kwargs.get("folder_id"))
+        return {"nodes": [], "edges": [], "evidence_chunks": []}
+
+    async def _mock_stream(*args: Any, **kwargs: Any):
+        captured_folder_ids.append(kwargs.get("folder_id"))
+        yield {"event": "chunk", "data": {"text": "Searched across all papers."}}
+        yield {"event": "done", "data": {"answer": "Searched across all papers."}}
+
+    app.dependency_overrides[dep_tracing] = lambda: tracer
+    app.dependency_overrides[dep_rag] = lambda: rag_svc
+    try:
+        with (
+            patch.object(rag_svc, "query_graph", side_effect=_mock_query_graph),
+            patch("api.agents.graph_agent.GraphAgent.stream_chat", side_effect=_mock_stream),
+        ):
+            async with async_client.stream(
+                "POST",
+                "/api/v1/library/graph/chat:stream",
+                headers=auth_headers,
+                json={
+                    "message": "tìm ở toàn bộ paper đi",
+                    "thread_id": str(thread.id),
+                    "folder_id": None,
+                },
+            ) as resp:
+                assert resp.status_code == 200
+                await resp.aread()
+    finally:
+        app.dependency_overrides.pop(dep_tracing, None)
+        app.dependency_overrides.pop(dep_rag, None)
+
+    assert len(captured_folder_ids) >= 1
+    assert all(fid is None for fid in captured_folder_ids)
+    await db_session.refresh(thread)
+    assert thread.folder_id is None

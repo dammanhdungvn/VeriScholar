@@ -7,6 +7,8 @@ from api.core.config import is_dual_mode_model, is_reasoning_first_model, resolv
 RESPONSES_REQUIRED_FOR_TOOLS_MODELS: set[str] = {
     "gpt-6-astra",
     "gpt-6.1-sol",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
 }
 
 DUAL_MODE_WITH_NONE_MODELS: set[str] = {
@@ -28,7 +30,7 @@ def requires_responses_api_for_tools(model: str) -> bool:
     """Return True if model strictly requires Responses API for tool calling."""
     canonical = resolve_openai_model(model).lower()
     return canonical in RESPONSES_REQUIRED_FOR_TOOLS_MODELS or canonical.startswith(
-        ("gpt-6-astra", "gpt-6.1-sol")
+        ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra")
     )
 
 

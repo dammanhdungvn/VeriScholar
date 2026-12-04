@@ -55,6 +55,7 @@ export interface DashboardChatInputBoxProps {
   showReasoning?: boolean;
   mode?: "search" | "chat";
   focusTrigger?: number;
+  leftToolbarSlot?: React.ReactNode;
 }
 
 function formatFileSize(bytes: number): string {
@@ -81,6 +82,7 @@ export function DashboardChatInputBox({
   showReasoning = true,
   mode = "chat",
   focusTrigger,
+  leftToolbarSlot,
 }: DashboardChatInputBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -364,9 +366,9 @@ export function DashboardChatInputBox({
 
         {/* Bottom Controls Toolbar Strip */}
         <div className="flex items-center justify-between px-3 pb-2.5 pt-0.5">
-          {/* Left Controls: + Attachment icon (Hidden in search mode, Rule Item 5) */}
+          {/* Left Controls: + Attachment icon + optional inline slot (e.g. Reading Scope Toggle) */}
           {mode !== "search" ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -380,11 +382,12 @@ export function DashboardChatInputBox({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach PDF or image (+)"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span className="sr-only">+ Attach file</span>
               </button>
+              {leftToolbarSlot}
             </div>
           ) : (
             <div />

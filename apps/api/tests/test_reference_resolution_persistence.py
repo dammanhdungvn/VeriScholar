@@ -548,3 +548,72 @@ async def test_force_reextract_index_shift_does_not_inherit_old_document_id(
     assert "Attention" in (res_items[1].parsed_title or "")
     assert res_items[1].resolved_document_id == vaswani_doc.id
     assert res_items[1].access_status == "open_access_pdf"
+
+
+@pytest.mark.asyncio
+async def test_force_refresh_skips_already_open_access_references(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    """force_refresh=True skips papers already verified as open_access_pdf and only re-queries non-open ones."""
+    pdf_bytes = b"%PDF-1.4 force refresh test " + (b"word " * 100)
+    upload_res = await async_client.post(
+        "/api/v1/documents/upload",
+        headers=auth_headers,
+        files={"file": ("force_refresh_doc.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert upload_res.status_code in (200, 201, 202)
+    doc_id = UUID(upload_res.json()["data"]["id"])
+    doc = await db_session.get(DocumentModel, doc_id)
+    assert doc is not None
+
+    open_item = ReferenceItemModel(
+        user_id=doc.user_id,
+        document_id=doc_id,
+        ref_index=1,
+        raw_text="[1] Vaswani et al. (2017). Attention Is All You Need.",
+        parsed_title="Attention Is All You Need",
+        access_status="open_access_pdf",
+        open_access_pdf_url="https://arxiv.org/pdf/1706.03762.pdf",
+        landing_url="https://arxiv.org/abs/1706.03762",
+        resolution_sources=["arXiv"],
+    )
+    paywalled_item = ReferenceItemModel(
+        user_id=doc.user_id,
+        document_id=doc_id,
+        ref_index=2,
+        raw_text="[2] Srivastava et al. (2014). Dropout.",
+        parsed_title="Dropout",
+        access_status="paywalled",
+        open_access_pdf_url=None,
+        landing_url="https://jmlr.org/papers/v15/srivastava14a.html",
+        resolution_sources=["OpenAlex"],
+    )
+    db_session.add_all([open_item, paywalled_item])
+    await db_session.commit()
+
+    upgraded_ref2 = ResolvedAcademicReference(
+        ref_index=2,
+        raw_text=paywalled_item.raw_text,
+        title="Dropout: A Simple Way to Prevent Neural Networks from Overfitting",
+        open_access_pdf_url="https://jmlr.org/papers/volume15/srivastava14a/srivastava14a.pdf",
+        landing_url="https://jmlr.org/papers/v15/srivastava14a.html",
+        sources=["OpenAlex"],
+        access_status="open_access_pdf",
+    )
+    resolver = CountingMockResolver(responses={2: upgraded_ref2})
+    app.dependency_overrides[get_academic_resolver] = lambda: resolver
+
+    try:
+        res = await async_client.post(
+            f"/api/v1/documents/{doc_id}/references:resolve",
+            headers=auth_headers,
+            json={"ref_indices": [1, 2], "force_refresh": True},
+        )
+        assert res.status_code == 200
+        # Resolver must ONLY be called for non-open ref_index=2, NOT already-open ref_index=1
+        assert resolver.call_count == 1
+        assert resolver.called_indices == [2]
+    finally:
+        app.dependency_overrides.pop(get_academic_resolver, None)

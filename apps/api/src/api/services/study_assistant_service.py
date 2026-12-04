@@ -51,7 +51,7 @@ from api.services.conversation_memory_service import (
     is_pure_constraint_update_message,
     strip_turn_local_citations,
 )
-from api.services.follow_up_service import build_follow_up_suggestions
+from api.services.follow_up_service import generate_follow_up_suggestions
 from api.services.openai_client_factory import resolve_user_async_openai_client
 from api.services.thread_title_service import (
     DEFAULT_THREAD_TITLES,
@@ -1732,10 +1732,13 @@ class StudyAssistantService:
                     dual_layer_verified = bool(context.notes and context.chunks)
 
                     full_reasoning = "".join(reasoning_chunks).strip() or None
-                    follow_ups = build_follow_up_suggestions(
+                    follow_ups = await generate_follow_up_suggestions(
                         payload.message,
                         full_content,
                         workspace_type="notes",
+                        user_id=user_id,
+                        db=self.db,
+                        ai_tracing=self.ai_tracing,
                     )
                     synthesis_config_dict = (
                         payload.synthesis_config.model_dump()

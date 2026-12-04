@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from "react";
+import { Fragment, useState, useMemo, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -874,486 +874,527 @@ export function SessionsManagerPage({
             </div>
           ) : isHubMode ? (
             /* ========================================================================= */
-            /* PROJECTS & THREADS ACCORDION HUB                                          */
+            /* LIBRARY-STYLE TABLE HUB WITH EXPANDABLE THREAD DRAWER ROWS                */
             /* ========================================================================= */
             <div className="space-y-4">
-              {isLoading ? (
-                <div className="p-12 text-center text-xs text-muted dark:text-zinc-500 font-sans rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 bg-white/95 dark:bg-[#1f1d1a]/90">
-                  Loading sessions...
-                </div>
-              ) : filteredProjects.length === 0 ? (
-                <div className="p-16 text-center rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 bg-white/95 dark:bg-[#1f1d1a]/90 space-y-2">
-                  <p className="text-sm font-serif text-muted dark:text-zinc-400">
-                    {searchQuery.trim()
-                      ? "No matching sessions found"
-                      : activeFilter === "archived"
-                      ? "No archived sessions"
-                      : "No sessions yet"}
-                  </p>
-                  {searchQuery.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="text-xs text-coral-600 dark:text-coral-400 hover:underline cursor-pointer"
-                    >
-                      Clear search filter
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3" data-testid="sessions-accordion-hub">
-                  {filteredProjects.map((project) => {
-                    const isReading = project.workspace_type === "reading";
-                    const isWriting = project.workspace_type === "writing";
-                    const isNotes = project.workspace_type === "notes";
-                    const badge = getWorkspaceBadge(project.workspace_type);
-                    const BadgeIcon = badge.icon;
-                    const projectRoute = getProjectTargetRoute(project);
-                    const isSelected = selectedIds.has(project.id);
-                    const isEditing = editingSessionId === project.id;
-
-                    const normalizedQuery = searchQuery.trim().toLowerCase();
-                    const hasMatchingChildThread =
-                      Boolean(normalizedQuery) &&
-                      project.threads.some(
-                        (t) =>
-                          t.title?.toLowerCase().includes(normalizedQuery) ||
-                          t.last_message_preview?.toLowerCase().includes(normalizedQuery)
-                      );
-                    const isExpanded =
-                      expandedProjectIds.has(project.id) || hasMatchingChildThread;
-
-                    const openActionLabel = isReading
-                      ? "Open Project"
-                      : isWriting
-                      ? "Open Draft"
-                      : isNotes
-                      ? "Open Studio"
-                      : "Open Graph";
-
-                    return (
-                      <div
-                        key={project.id}
-                        data-testid={`project-card-${project.id}`}
-                        className={cn(
-                          "rounded-2xl border border-[#e8e4dc]/90 dark:border-[#2a2824]/90 bg-white/95 dark:bg-[#1f1d1a]/90 backdrop-blur-md shadow-2xs overflow-hidden transition-colors",
-                          isSelected && "ring-1 ring-coral-500/60 bg-coral-50/40 dark:bg-coral-950/20"
-                        )}
-                      >
-                        {/* Project Accordion Header */}
-                        <div
-                          data-testid={`project-header-${project.id}`}
-                          className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#fbf9f5] dark:hover:bg-[#252320] transition-colors"
+              <div
+                className="bg-white/95 dark:bg-[#1f1d1a]/90 backdrop-blur-md rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 overflow-hidden shadow-2xs"
+                data-testid="sessions-accordion-hub"
+              >
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#181715] text-muted dark:text-zinc-400 font-medium">
+                      <th className="py-3 px-3 w-12 text-center">
+                        <span className="sr-only">Expand</span>
+                      </th>
+                      <th className="py-3 px-4 w-28">Workspace</th>
+                      <th className="py-3 px-4">Session</th>
+                      <th className="py-3 px-4 w-44">Summary</th>
+                      <th className="py-3 px-4 w-24">Updated</th>
+                      <th className="py-3 px-4 w-36 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#f0eae1] dark:divide-[#282622]">
+                    {isLoading ? (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="py-12 text-center text-xs text-muted dark:text-zinc-500 font-sans"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            {/* Expand Chevron Button */}
-                            <button
-                              type="button"
-                              data-testid={`project-expand-${project.id}`}
-                              aria-expanded={isExpanded}
-                              aria-label={isExpanded ? "Collapse threads" : "Expand threads"}
-                              onClick={() => toggleProjectExpand(project.id)}
-                              className="w-7 h-7 rounded-lg flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-[#ece6db] dark:hover:bg-[#2d2a25] transition-colors cursor-pointer shrink-0 font-sans text-xs"
-                            >
-                              <span data-testid="project-expand-btn">
-                                {isExpanded ? "▾" : "▸"}
-                              </span>
-                            </button>
-
-                            {/* Checkbox ONLY on Reading project headers */}
-                            {isReading && isSelectionMode && (
-                              <div
-                                role="checkbox"
-                                aria-checked={isSelected}
-                                tabIndex={0}
-                                data-testid={`project-checkbox-${project.id}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleSelect(project.id);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === " " || e.key === "Enter") {
-                                    e.preventDefault();
-                                    handleToggleSelect(project.id);
-                                  }
-                                }}
-                                className={cn(
-                                  "w-4 h-4 rounded border flex items-center justify-center transition-colors cursor-pointer shrink-0",
-                                  isSelected
-                                    ? "bg-coral-500 border-coral-500 text-white"
-                                    : "border-[#cfc9be] dark:border-[#423d35] hover:border-coral-400 bg-transparent"
-                                )}
+                          Loading sessions...
+                        </td>
+                      </tr>
+                    ) : filteredProjects.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-16 text-center">
+                          <div className="space-y-2">
+                            <p className="text-sm font-serif text-muted dark:text-zinc-400">
+                              {searchQuery.trim()
+                                ? "No matching sessions found"
+                                : activeFilter === "archived"
+                                ? "No archived sessions"
+                                : "No sessions yet"}
+                            </p>
+                            {searchQuery.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => setSearchQuery("")}
+                                className="text-xs text-coral-600 dark:text-coral-400 hover:underline cursor-pointer"
                               >
-                                {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                              </div>
+                                Clear search filter
+                              </button>
                             )}
+                          </div>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredProjects.map((project) => {
+                        const isReading = project.workspace_type === "reading";
+                        const isWriting = project.workspace_type === "writing";
+                        const isNotes = project.workspace_type === "notes";
+                        const badge = getWorkspaceBadge(project.workspace_type);
+                        const BadgeIcon = badge.icon;
+                        const projectRoute = getProjectTargetRoute(project);
+                        const isSelected = selectedIds.has(project.id);
+                        const isEditing = editingSessionId === project.id;
 
-                            {/* Workspace Badge */}
-                            <span
+                        const normalizedQuery = searchQuery.trim().toLowerCase();
+                        const hasMatchingChildThread =
+                          Boolean(normalizedQuery) &&
+                          project.threads.some(
+                            (t) =>
+                              t.title?.toLowerCase().includes(normalizedQuery) ||
+                              t.last_message_preview?.toLowerCase().includes(normalizedQuery)
+                          );
+                        const isExpanded =
+                          expandedProjectIds.has(project.id) || hasMatchingChildThread;
+
+                        const openActionLabel = isReading
+                          ? "Open Project"
+                          : isWriting
+                          ? "Open Draft"
+                          : isNotes
+                          ? "Open Studio"
+                          : "Open Graph";
+
+                        return (
+                          <Fragment key={project.id}>
+                            <tr
+                              data-testid={`project-header-${project.id}`}
                               className={cn(
-                                "inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0",
-                                badge.badgeClass
+                                "hover:bg-[#fbf9f5] dark:hover:bg-[#252320] transition-colors group",
+                                isSelected && "bg-coral-50/40 dark:bg-coral-950/20"
                               )}
                             >
-                              <BadgeIcon className="w-3 h-3" />
-                              <span>{badge.label}</span>
-                            </span>
-
-                            {/* Project Title or Inline Rename Input */}
-                            {isReading && isEditing ? (
-                              <div
-                                className="flex items-center gap-1.5 min-w-0 flex-1 max-w-md"
-                                onClick={(e) => e.stopPropagation()}
+                              {/* Expand + Optional Selection Checkbox */}
+                              <td
+                                data-testid={`project-card-${project.id}`}
+                                className="py-3 px-3 text-center"
                               >
-                                <input
-                                  type="text"
-                                  autoFocus
-                                  data-testid={`project-rename-input-${project.id}`}
-                                  value={editingTitle}
-                                  onChange={(e) => setEditingTitle(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter") void handleSaveRename(project);
-                                    if (e.key === "Escape") setEditingSessionId(null);
-                                  }}
-                                  disabled={isSubmittingRename}
-                                  className="flex-1 bg-surface-cream dark:bg-[#282622] px-2 py-1 rounded-lg border border-coral-500 text-xs text-ink dark:text-zinc-100 outline-none min-w-0"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={isSubmittingRename}
-                                  onClick={() => void handleSaveRename(project)}
-                                  className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
-                                  title="Save (Enter)"
+                                <div className="inline-flex items-center justify-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    data-testid={`project-expand-${project.id}`}
+                                    aria-expanded={isExpanded}
+                                    aria-label={isExpanded ? "Collapse threads" : "Expand threads"}
+                                    onClick={() => toggleProjectExpand(project.id)}
+                                    className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-[#ece6db] dark:hover:bg-[#2d2a25] transition-colors cursor-pointer font-sans text-xs"
+                                  >
+                                    <span data-testid="project-expand-btn">
+                                      {isExpanded ? "▾" : "▸"}
+                                    </span>
+                                  </button>
+
+                                  {isReading && isSelectionMode && (
+                                    <div
+                                      role="checkbox"
+                                      aria-checked={isSelected}
+                                      tabIndex={0}
+                                      data-testid={`project-checkbox-${project.id}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleToggleSelect(project.id);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === " " || e.key === "Enter") {
+                                          e.preventDefault();
+                                          handleToggleSelect(project.id);
+                                        }
+                                      }}
+                                      className={cn(
+                                        "w-4 h-4 rounded border flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                                        isSelected
+                                          ? "bg-coral-500 border-coral-500 text-white"
+                                          : "border-[#cfc9be] dark:border-[#423d35] hover:border-coral-400 bg-transparent"
+                                      )}
+                                    >
+                                      {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* Workspace Badge */}
+                              <td className="py-3 px-4">
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0",
+                                    badge.badgeClass
+                                  )}
                                 >
-                                  <Check className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingSessionId(null)}
-                                  className="p-1 text-muted hover:text-ink rounded cursor-pointer"
-                                  title="Cancel (Esc)"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-                                <Link
-                                  to={projectRoute}
-                                  className="font-serif font-semibold text-xs sm:text-sm text-ink dark:text-zinc-100 hover:text-coral-600 dark:hover:text-coral-400 transition-colors truncate max-w-md"
-                                >
-                                  {project.title}
-                                </Link>
+                                  <BadgeIcon className="w-3 h-3" />
+                                  <span>{badge.label}</span>
+                                </span>
+                              </td>
+
+                              {/* Session Title / Inline Rename */}
+                              <td className="py-3 px-4 font-medium text-ink dark:text-zinc-200">
+                                {isReading && isEditing ? (
+                                  <div
+                                    className="flex items-center gap-1.5 min-w-0 max-w-md"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      type="text"
+                                      autoFocus
+                                      data-testid={`project-rename-input-${project.id}`}
+                                      value={editingTitle}
+                                      onChange={(e) => setEditingTitle(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") void handleSaveRename(project);
+                                        if (e.key === "Escape") setEditingSessionId(null);
+                                      }}
+                                      disabled={isSubmittingRename}
+                                      className="flex-1 bg-surface-cream dark:bg-[#282622] px-2 py-1 rounded-lg border border-coral-500 text-xs text-ink dark:text-zinc-100 outline-none min-w-0"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={isSubmittingRename}
+                                      onClick={() => void handleSaveRename(project)}
+                                      className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
+                                      title="Save (Enter)"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSessionId(null)}
+                                      className="p-1 text-muted hover:text-ink rounded cursor-pointer"
+                                      title="Cancel (Esc)"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <Link
+                                      to={projectRoute}
+                                      className="font-serif font-semibold text-xs sm:text-sm text-ink dark:text-zinc-100 hover:text-coral-600 dark:hover:text-coral-400 transition-colors truncate max-w-md"
+                                    >
+                                      {project.title}
+                                    </Link>
+                                    {project.is_archived && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 shrink-0">
+                                        <Archive className="w-2.5 h-2.5" />
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* Summary Metrics */}
+                              <td className="py-3 px-4">
                                 <span
                                   data-testid={`project-counters-${project.id}`}
-                                  className="text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400 bg-[#f4efe6]/80 dark:bg-[#262420] px-2 py-0.5 rounded-md border border-[#e5dfd4]/70 dark:border-[#33302a]"
+                                  className="text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400 whitespace-nowrap"
                                 >
                                   {project.paper_count} papers · {project.note_count} notes ·{" "}
                                   {project.thread_count} chats
                                 </span>
-                                {project.is_archived && (
-                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 shrink-0">
-                                    <Archive className="w-2.5 h-2.5" />
-                                    <span>Archived</span>
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                              </td>
 
-                          {/* Right Side: Updated Timestamp & Workspace-Safe Header Actions */}
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-xs text-muted dark:text-zinc-400 font-sans tabular-nums whitespace-nowrap">
-                              {formatRelativeTime(project.updated_at)}
-                            </span>
+                              {/* Updated Timestamp */}
+                              <td className="py-3 px-4 text-xs text-muted dark:text-zinc-400 font-sans tabular-nums whitespace-nowrap">
+                                {formatRelativeTime(project.updated_at)}
+                              </td>
 
-                            <div className="flex items-center gap-1">
-                              <Link
-                                to={projectRoute}
-                                data-testid={`project-open-${project.id}`}
-                                aria-label={openActionLabel}
-                                title={openActionLabel}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-muted hover:text-coral-600 hover:bg-coral-500/10 transition-colors cursor-pointer"
-                              >
-                                <span>{openActionLabel}</span>
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </Link>
-
-                              {/* Reading Project Headers ONLY: Rename, Archive/Restore, Delete */}
-                              {isReading && (
-                                <>
-                                  <button
-                                    type="button"
-                                    data-testid={`session-rename-btn-${project.id}`}
-                                    aria-label="Rename"
-                                    title="Rename"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleStartRename(project);
-                                    }}
-                                    className="p-1.5 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                              {/* Icon-only Actions */}
+                              <td className="py-3 px-4 text-right">
+                                <div className="inline-flex items-center justify-end gap-1">
+                                  <Link
+                                    to={projectRoute}
+                                    data-testid={`project-open-${project.id}`}
+                                    aria-label={openActionLabel}
+                                    title={openActionLabel}
+                                    className="p-1.5 rounded-lg text-muted hover:text-coral-600 hover:bg-coral-500/10 transition-colors cursor-pointer"
                                   >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </Link>
 
-                                  {project.is_archived ? (
-                                    <button
-                                      type="button"
-                                      data-testid={`session-restore-btn-${project.id}`}
-                                      aria-label="Restore"
-                                      title="Restore"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void handleRowArchive(project);
-                                      }}
-                                      className="p-1.5 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
-                                    >
-                                      <ArchiveRestore className="w-3.5 h-3.5" />
-                                      <span className="sr-only">Restore</span>
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      data-testid={`session-archive-btn-${project.id}`}
-                                      aria-label="Archive"
-                                      title="Archive"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void handleRowArchive(project);
-                                      }}
-                                      className="p-1.5 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
-                                    >
-                                      <Archive className="w-3.5 h-3.5" />
-                                      <span className="sr-only">Archive</span>
-                                    </button>
-                                  )}
+                                  {isReading && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        data-testid={`session-rename-btn-${project.id}`}
+                                        aria-label="Rename"
+                                        title="Rename"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleStartRename(project);
+                                        }}
+                                        className="p-1.5 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                      </button>
 
-                                  <button
-                                    type="button"
-                                    data-testid={`session-delete-btn-${project.id}`}
-                                    aria-label="Delete"
-                                    title="Delete"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setConfirmDeleteIds([project.id]);
-                                    }}
-                                    className="p-1.5 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Expanded Child Sub-threads Accordion Drawer */}
-                        {isExpanded && (
-                          <div
-                            data-testid={`project-threads-${project.id}`}
-                            className="border-t border-[#ece8df] dark:border-[#2a2824] bg-[#faf8f3]/80 dark:bg-[#191815]/80 divide-y divide-[#f0eae1] dark:divide-[#262420]"
-                          >
-                            {project.threads.length === 0 ? (
-                              <div className="px-10 py-3 text-xs text-muted dark:text-zinc-500 font-sans">
-                                No conversation sub-threads yet.
-                              </div>
-                            ) : (
-                              project.threads.map((thread) => {
-                                const threadRoute = getThreadTargetRoute(project, thread);
-                                const isThreadSelected = selectedIds.has(thread.id);
-                                const isThreadEditing =
-                                  editingThreadKey?.projectId === project.id &&
-                                  editingThreadKey?.threadId === thread.id;
-
-                                return (
-                                  <div
-                                    key={thread.id}
-                                    data-testid={`thread-row-${thread.id}`}
-                                    className="pl-11 pr-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#f3eee4]/60 dark:hover:bg-[#23211d] transition-colors text-xs"
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                      {isSelectionMode && !isReading && (
-                                        <div
-                                          role="checkbox"
-                                          aria-checked={isThreadSelected}
-                                          tabIndex={0}
-                                          data-testid={`thread-checkbox-${thread.id}`}
+                                      {project.is_archived ? (
+                                        <button
+                                          type="button"
+                                          data-testid={`session-restore-btn-${project.id}`}
+                                          aria-label="Restore"
+                                          title="Restore"
                                           onClick={(e) => {
                                             e.stopPropagation();
-                                            handleToggleSelect(thread.id);
+                                            void handleRowArchive(project);
                                           }}
-                                          onKeyDown={(e) => {
-                                            if (e.key === " " || e.key === "Enter") {
-                                              e.preventDefault();
-                                              handleToggleSelect(thread.id);
-                                            }
-                                          }}
-                                          className={cn(
-                                            "w-4 h-4 rounded border flex items-center justify-center transition-colors cursor-pointer shrink-0",
-                                            isThreadSelected
-                                              ? "bg-coral-500 border-coral-500 text-white"
-                                              : "border-[#cfc9be] dark:border-[#423d35] hover:border-coral-400 bg-transparent"
-                                          )}
+                                          className="p-1.5 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
                                         >
-                                          {isThreadSelected && (
-                                            <Check className="w-3 h-3 stroke-[3]" />
-                                          )}
-                                        </div>
+                                          <ArchiveRestore className="w-3.5 h-3.5" />
+                                          <span className="sr-only">Restore</span>
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          data-testid={`session-archive-btn-${project.id}`}
+                                          aria-label="Archive"
+                                          title="Archive"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            void handleRowArchive(project);
+                                          }}
+                                          className="p-1.5 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                        >
+                                          <Archive className="w-3.5 h-3.5" />
+                                          <span className="sr-only">Archive</span>
+                                        </button>
                                       )}
 
-                                      <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
+                                      <button
+                                        type="button"
+                                        data-testid={`session-delete-btn-${project.id}`}
+                                        aria-label="Delete"
+                                        title="Delete"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setConfirmDeleteIds([project.id]);
+                                        }}
+                                        className="p-1.5 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
 
-                                      {isThreadEditing ? (
-                                        <div
-                                          className="flex items-center gap-1.5 min-w-0 flex-1 max-w-md"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          <input
-                                            type="text"
-                                            autoFocus
-                                            data-testid={`thread-rename-input-${thread.id}`}
-                                            value={editingThreadTitle}
-                                            onChange={(e) => setEditingThreadTitle(e.target.value)}
+                            {/* Expanded Sub-thread Rows */}
+                            {isExpanded && (
+                              project.threads.length === 0 ? (
+                                <tr
+                                  data-testid={`project-threads-${project.id}`}
+                                  className="bg-[#faf8f3]/70 dark:bg-[#191815]/70"
+                                >
+                                  <td
+                                    colSpan={6}
+                                    className="pl-14 pr-4 py-2.5 text-xs text-muted dark:text-zinc-500 font-sans"
+                                  >
+                                    No conversation sub-threads yet.
+                                  </td>
+                                </tr>
+                              ) : (
+                                project.threads.map((thread) => {
+                                  const threadRoute = getThreadTargetRoute(project, thread);
+                                  const isThreadSelected = selectedIds.has(thread.id);
+                                  const isThreadEditing =
+                                    editingThreadKey?.projectId === project.id &&
+                                    editingThreadKey?.threadId === thread.id;
+
+                                  return (
+                                    <tr
+                                      key={thread.id}
+                                      data-testid={`thread-row-${thread.id}`}
+                                      className="bg-[#faf8f3]/80 dark:bg-[#191815]/80 hover:bg-[#f3eee4]/60 dark:hover:bg-[#23211d] transition-colors text-xs"
+                                    >
+                                      <td className="py-2.5 px-3 text-center">
+                                        {isSelectionMode && !isReading && (
+                                          <div
+                                            role="checkbox"
+                                            aria-checked={isThreadSelected}
+                                            tabIndex={0}
+                                            data-testid={`thread-checkbox-${thread.id}`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleToggleSelect(thread.id);
+                                            }}
                                             onKeyDown={(e) => {
-                                              if (e.key === "Enter") {
-                                                void handleSaveThreadRename(project, thread);
-                                              }
-                                              if (e.key === "Escape") {
-                                                setEditingThreadKey(null);
+                                              if (e.key === " " || e.key === "Enter") {
+                                                e.preventDefault();
+                                                handleToggleSelect(thread.id);
                                               }
                                             }}
-                                            disabled={isSubmittingRename}
-                                            className="flex-1 bg-white dark:bg-[#282622] px-2 py-1 rounded-lg border border-coral-500 text-xs text-ink dark:text-zinc-100 outline-none min-w-0"
-                                          />
-                                          <button
-                                            type="button"
-                                            disabled={isSubmittingRename}
-                                            onClick={() =>
-                                              void handleSaveThreadRename(project, thread)
-                                            }
-                                            className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
-                                            title="Save (Enter)"
+                                            className={cn(
+                                              "w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors cursor-pointer",
+                                              isThreadSelected
+                                                ? "bg-coral-500 border-coral-500 text-white"
+                                                : "border-[#cfc9be] dark:border-[#423d35] hover:border-coral-400 bg-transparent"
+                                            )}
                                           >
-                                            <Check className="w-3.5 h-3.5" />
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setEditingThreadKey(null)}
-                                            className="p-1 text-muted hover:text-ink rounded cursor-pointer"
-                                            title="Cancel (Esc)"
-                                          >
-                                            <X className="w-3.5 h-3.5" />
-                                          </button>
-                                        </div>
-                                      ) : (
-                                        <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2.5">
-                                          <Link
-                                            to={threadRoute}
-                                            className="font-medium text-ink dark:text-zinc-200 hover:text-coral-600 dark:hover:text-coral-400 transition-colors truncate"
-                                          >
-                                            {thread.title}
-                                          </Link>
-                                          {thread.last_message_preview && (
-                                            <span className="text-[11px] text-muted dark:text-zinc-400 truncate max-w-md font-sans">
-                                              {thread.last_message_preview}
-                                            </span>
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
+                                            {isThreadSelected && (
+                                              <Check className="w-3 h-3 stroke-[3]" />
+                                            )}
+                                          </div>
+                                        )}
+                                      </td>
 
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      <span className="text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400">
+                                      <td className="py-2.5 px-4 text-muted">
+                                        <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400" />
+                                      </td>
+
+                                      <td className="py-2.5 px-4">
+                                        {isThreadEditing ? (
+                                          <div
+                                            className="flex items-center gap-1.5 min-w-0 max-w-md"
+                                            onClick={(e) => e.stopPropagation()}
+                                          >
+                                            <input
+                                              type="text"
+                                              autoFocus
+                                              data-testid={`thread-rename-input-${thread.id}`}
+                                              value={editingThreadTitle}
+                                              onChange={(e) => setEditingThreadTitle(e.target.value)}
+                                              onKeyDown={(e) => {
+                                                if (e.key === "Enter") {
+                                                  void handleSaveThreadRename(project, thread);
+                                                }
+                                                if (e.key === "Escape") {
+                                                  setEditingThreadKey(null);
+                                                }
+                                              }}
+                                              disabled={isSubmittingRename}
+                                              className="flex-1 bg-white dark:bg-[#282622] px-2 py-1 rounded-lg border border-coral-500 text-xs text-ink dark:text-zinc-100 outline-none min-w-0"
+                                            />
+                                            <button
+                                              type="button"
+                                              disabled={isSubmittingRename}
+                                              onClick={() =>
+                                                void handleSaveThreadRename(project, thread)
+                                              }
+                                              className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
+                                              title="Save (Enter)"
+                                            >
+                                              <Check className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingThreadKey(null)}
+                                              className="p-1 text-muted hover:text-ink rounded cursor-pointer"
+                                              title="Cancel (Esc)"
+                                            >
+                                              <X className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <div className="min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+                                            <Link
+                                              to={threadRoute}
+                                              className="font-medium text-ink dark:text-zinc-200 hover:text-coral-600 dark:hover:text-coral-400 transition-colors truncate max-w-xs"
+                                            >
+                                              {thread.title}
+                                            </Link>
+                                            {thread.last_message_preview && (
+                                              <span className="text-[11px] text-muted dark:text-zinc-400 truncate max-w-sm font-sans">
+                                                {thread.last_message_preview}
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+                                      </td>
+
+                                      <td className="py-2.5 px-4 text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400">
                                         {thread.turn_count ?? 0}{" "}
                                         {(thread.turn_count ?? 0) === 1 ? "turn" : "turns"}
-                                      </span>
-                                      <span className="text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400">
+                                      </td>
+
+                                      <td className="py-2.5 px-4 text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400">
                                         {formatRelativeTime(thread.updated_at || thread.created_at)}
-                                      </span>
+                                      </td>
 
-                                      <div className="flex items-center gap-1">
-                                        <button
-                                          type="button"
-                                          data-testid={`thread-rename-btn-${thread.id}`}
-                                          aria-label="Rename"
-                                          title="Rename"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setEditingThreadKey({
-                                              projectId: project.id,
-                                              threadId: thread.id,
-                                              workspaceType: project.workspace_type,
-                                            });
-                                            setEditingThreadTitle(thread.title);
-                                          }}
-                                          className="p-1 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
-                                        >
-                                          <Pencil className="w-3.5 h-3.5" />
-                                        </button>
+                                      <td className="py-2.5 px-4 text-right">
+                                        <div className="inline-flex items-center justify-end gap-1">
+                                          <button
+                                            type="button"
+                                            data-testid={`thread-rename-btn-${thread.id}`}
+                                            aria-label="Rename"
+                                            title="Rename"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setEditingThreadKey({
+                                                projectId: project.id,
+                                                threadId: thread.id,
+                                                workspaceType: project.workspace_type,
+                                              });
+                                              setEditingThreadTitle(thread.title);
+                                            }}
+                                            className="p-1 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                                          >
+                                            <Pencil className="w-3.5 h-3.5" />
+                                          </button>
 
-                                        {!isReading &&
-                                          (thread.is_archived ? (
-                                            <button
-                                              type="button"
-                                              data-testid={`thread-restore-btn-${thread.id}`}
-                                              aria-label="Restore"
-                                              title="Restore"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                void handleRowArchive({
-                                                  id: thread.id,
-                                                  is_archived: true,
-                                                });
-                                              }}
-                                              className="p-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
-                                            >
-                                              <ArchiveRestore className="w-3.5 h-3.5" />
-                                            </button>
-                                          ) : (
-                                            <button
-                                              type="button"
-                                              data-testid={`thread-archive-btn-${thread.id}`}
-                                              aria-label="Archive"
-                                              title="Archive"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                void handleRowArchive({
-                                                  id: thread.id,
-                                                  is_archived: false,
-                                                });
-                                              }}
-                                              className="p-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
-                                            >
-                                              <Archive className="w-3.5 h-3.5" />
-                                            </button>
-                                          ))}
+                                          {!isReading &&
+                                            (thread.is_archived ? (
+                                              <button
+                                                type="button"
+                                                data-testid={`thread-restore-btn-${thread.id}`}
+                                                aria-label="Restore"
+                                                title="Restore"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  void handleRowArchive({
+                                                    id: thread.id,
+                                                    is_archived: true,
+                                                  });
+                                                }}
+                                                className="p-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                              >
+                                                <ArchiveRestore className="w-3.5 h-3.5" />
+                                              </button>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                data-testid={`thread-archive-btn-${thread.id}`}
+                                                aria-label="Archive"
+                                                title="Archive"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  void handleRowArchive({
+                                                    id: thread.id,
+                                                    is_archived: false,
+                                                  });
+                                                }}
+                                                className="p-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                              >
+                                                <Archive className="w-3.5 h-3.5" />
+                                              </button>
+                                            ))}
 
-                                        <button
-                                          type="button"
-                                          data-testid={`thread-delete-btn-${thread.id}`}
-                                          aria-label="Delete"
-                                          title="Delete"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            void handleDeleteThread(project, thread);
-                                          }}
-                                          className="p-1 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      </div>
-                                    </div>
-                                  </div>
-                                );
-                              })
+                                          <button
+                                            type="button"
+                                            data-testid={`thread-delete-btn-${thread.id}`}
+                                            aria-label="Delete"
+                                            title="Delete"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              void handleDeleteThread(project, thread);
+                                            }}
+                                            className="p-1 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })
+                              )
                             )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                          </Fragment>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
 
               {renderPagination()}
             </div>

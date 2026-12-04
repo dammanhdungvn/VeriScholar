@@ -80,6 +80,8 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
   } = useStreamingChat({
     activeSessionId: effectiveSessionId,
     onSessionCreated: (newId) => {
+      queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEYS.allSessions });
+      queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.all });
       selectSession(newId);
       navigate(`/reading/${newId}`, { replace: true });
     },
@@ -210,6 +212,10 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
                 workspace_type: "reading",
               });
               targetSessionId = created?.data?.id;
+              if (targetSessionId) {
+                queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEYS.allSessions });
+                queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.all });
+              }
             } catch {
               // Keep standalone ?doc= viewer if session creation fails
             }
