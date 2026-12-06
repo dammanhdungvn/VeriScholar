@@ -881,7 +881,7 @@ describe("WritingAssistantPaneFix", () => {
       });
 
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: /Worked for 4s/i })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /Thought for 4s/i })).toBeInTheDocument();
       });
     });
 
@@ -930,18 +930,15 @@ describe("WritingAssistantPaneFix", () => {
         expect(screen.getByText("Dàn ý hoàn chỉnh.")).toBeInTheDocument();
       });
 
-      // Both ThinkingBlock and ExecutionTimeline should be rendered and start collapsed
-      const thoughtBtn = screen.getByRole("button", { name: /Thought for 6s/i });
-      expect(thoughtBtn).toBeInTheDocument();
-      expect(thoughtBtn).toHaveAttribute("aria-expanded", "false");
+      // Unified trace button merges both reasoning and timeline into ONE collapsed header
+      const traceBtn = screen.getByRole("button", { name: /Thought for 14s/i });
+      expect(traceBtn).toBeInTheDocument();
+      expect(traceBtn).toHaveAttribute("aria-expanded", "false");
 
-      const workedBtn = screen.getByRole("button", { name: /Worked for 14s/i });
-      expect(workedBtn).toBeInTheDocument();
-      expect(workedBtn).toHaveAttribute("aria-expanded", "false");
-
-      // Expand ExecutionTimeline
-      fireEvent.click(workedBtn);
-      expect(screen.getByText("Analyzed main.tex #L1-40")).toBeInTheDocument();
+      // Expand unified trace to reveal both timeline step and reasoning prose
+      fireEvent.click(traceBtn);
+      expect(screen.getByText("main.tex #L1-40")).toBeInTheDocument();
+      expect(screen.getByText(/Suy luận chi tiết về cấu trúc IMRAD/i)).toBeInTheDocument();
     });
 
     it("batches rapid bursts of onToken and onReasoning deltas cleanly via useRafStreamBuffer without losing trailing text on onComplete", async () => {

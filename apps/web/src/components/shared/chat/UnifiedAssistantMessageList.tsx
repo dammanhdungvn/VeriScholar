@@ -2,8 +2,8 @@ import React, { useRef, useEffect } from "react";
 import { Sparkles, User, Wrench, Loader2 } from "lucide-react";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
-import { ThinkingBlock } from "./ThinkingBlock";
-import { ExecutionTimeline, type TimelineEventItem } from "./ExecutionTimeline";
+import { UnifiedReasoningTrace } from "./UnifiedReasoningTrace";
+import type { TimelineEventItem } from "./ExecutionTimeline";
 import { MessageActionBar } from "./MessageActionBar";
 import { FollowUpSuggestionsBar } from "./FollowUpSuggestionsBar";
 import {
@@ -213,27 +213,22 @@ export function UnifiedAssistantMessageList({
                 </span>
               </div>
 
-              {/* Collapsible Reasoning / Thinking Tokens (Rendered ONCE per message) */}
-              {(Boolean(message.thought) || Boolean(message.isThinkingActive)) && (
-                <ThinkingBlock
+              {/* Unified Antigravity/Claude-style Reasoning & Tool Execution Trace */}
+              {(Boolean(message.thought) ||
+                Boolean(message.isThinkingActive) ||
+                hasTimelineItems) && (
+                <UnifiedReasoningTrace
                   thought={message.thought || ""}
+                  timelineEvents={timelineItems}
                   isStreaming={isStreaming}
                   isThinkingActive={
                     message.isThinkingActive !== undefined
                       ? message.isThinkingActive
                       : isStreaming && !hasAnswer && !hasTimelineItems
                   }
-                  hasAnswerStarted={hasAnswer || hasTimelineItems}
-                  durationSeconds={message.thought_duration_seconds ?? message.durationSeconds}
-                />
-              )}
-
-              {/* Antigravity-style Execution Timeline for Tool Steps */}
-              {hasTimelineItems && (
-                <ExecutionTimeline
-                  timelineEvents={timelineItems}
-                  isStreaming={isStreaming}
+                  hasAnswerStarted={hasAnswer}
                   workedSeconds={effectiveWorkedSeconds}
+                  durationSeconds={message.thought_duration_seconds ?? message.durationSeconds}
                   onOpenFile={onOpenFile}
                 />
               )}

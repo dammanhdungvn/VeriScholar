@@ -218,7 +218,7 @@ describe("UnifiedAssistantMessageList", () => {
     ];
 
     const { container } = render(<UnifiedAssistantMessageList messages={messages} />);
-    expect(screen.getByTestId("execution-timeline")).toBeInTheDocument();
+    expect(screen.getByTestId("reasoning-accordion")).toBeInTheDocument();
     expect(screen.queryByTestId("react-tool-calls")).toBeNull();
     expect(screen.queryByTestId("react-tool-pill")).toBeNull();
 

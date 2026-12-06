@@ -468,8 +468,11 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     fireEvent.change(input, { target: { value: "Trace graph citations" } });
     fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
 
-    expect(await screen.findByText(/Thought for 5s/i)).toBeInTheDocument();
-    expect(await screen.findByText(/Worked for 9s/i)).toBeInTheDocument();
+    const traceToggle = await screen.findByRole("button", { name: /Thought for 9s/i });
+    expect(traceToggle).toBeInTheDocument();
+    fireEvent.click(traceToggle);
+    expect(screen.getByText("knowledge graph")).toBeInTheDocument();
+    expect(screen.getByText("Checking citation hops in graph...")).toBeInTheDocument();
     expect(await screen.findByText("Found 4 related papers.")).toBeInTheDocument();
     expect(screen.queryByTestId("typing-wave")).not.toBeInTheDocument();
   });
