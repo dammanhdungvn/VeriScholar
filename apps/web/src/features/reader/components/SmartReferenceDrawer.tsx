@@ -272,14 +272,16 @@ export function SmartReferenceDrawer({
     const currentGen = ++generationRef.current;
 
     const itemsNeedingResolution = refsToConsider.filter((r) => {
-      if (forceRefresh) {
-        return !r.is_in_session;
+      const isAlreadyOpen =
+        r.access_status === "open_access_pdf" &&
+        Boolean(r.pdf_url || r.open_access_pdf_url);
+      if (isAlreadyOpen || r.is_in_session) {
+        return false;
       }
-      return (
-        !r.is_in_session &&
-        !r.pdf_url &&
-        (r.access_status === "unverified" || !r.access_status)
-      );
+      if (forceRefresh) {
+        return true;
+      }
+      return !r.pdf_url && (r.access_status === "unverified" || !r.access_status);
     });
 
     if (itemsNeedingResolution.length === 0) {
@@ -735,17 +737,14 @@ export function SmartReferenceDrawer({
               onClick={handleReextractClick}
               disabled={isReextracting || isLoading}
               aria-label="Bóc tách lại danh mục tham khảo"
-              title="Phân giải lại danh mục tham khảo qua Exa & Nguồn học thuật"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-hairline dark:border-[#38332c] hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink text-xs transition-colors cursor-pointer disabled:opacity-40"
+              title="Re-resolve references"
+              className="w-7 h-7 rounded-md border border-hairline dark:border-[#38332c] hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 text-primary ${
                   isReextracting ? "animate-spin" : ""
                 }`}
               />
-              <span className="hidden sm:inline font-medium">
-                {isReextracting ? "Đang phân giải..." : "Phân giải lại"}
-              </span>
             </button>
 
             <button
@@ -787,11 +786,11 @@ export function SmartReferenceDrawer({
           </div>
 
           <div className="flex items-center gap-2 text-xs text-muted shrink-0">
-            <span>
-              Đang mở:{" "}
-              <strong className="text-ink dark:text-zinc-100 font-semibold font-sans tabular-nums">
-                {currentDocCount}/5
-              </strong>
+            <span
+              title="Open papers in session"
+              className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-ink dark:text-zinc-200 font-semibold font-sans tabular-nums"
+            >
+              {currentDocCount}/5
             </span>
           </div>
         </div>
@@ -927,7 +926,7 @@ export function SmartReferenceDrawer({
                           </button>
                         </td>
 
-                        {/* Column 1: Document (Icon + Index + Single-line Title + Identifier Pill) */}
+                        {/* Column 1: Document (Icon + Index + Single-line Title) */}
                         <td className="py-3 px-4 font-medium text-ink dark:text-zinc-200 align-middle">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div
@@ -942,26 +941,13 @@ export function SmartReferenceDrawer({
                             >
                               [{ref.ref_index}]
                             </span>
-                            <div className="min-w-0 flex-1 flex items-center gap-2">
+                            <div className="min-w-0 flex-1 flex items-center">
                               <span
                                 className="truncate font-medium text-xs text-ink dark:text-zinc-200 leading-normal"
                                 title={title}
                               >
                                 {title}
                               </span>
-                              {ref.arxiv_id && (
-                                <span className="shrink-0 text-[10px] font-mono text-muted dark:text-zinc-400 px-1.5 py-0.5 rounded bg-black/[0.04] dark:bg-white/[0.05]">
-                                  arXiv: {ref.arxiv_id}
-                                </span>
-                              )}
-                              {!ref.arxiv_id && ref.doi && (
-                                <span
-                                  className="shrink-0 hidden xl:inline-block max-w-[130px] truncate text-[10px] font-mono text-muted dark:text-zinc-400 px-1.5 py-0.5 rounded bg-black/[0.04] dark:bg-white/[0.05]"
-                                  title={`DOI: ${ref.doi}`}
-                                >
-                                  DOI: {ref.doi}
-                                </span>
-                              )}
                             </div>
                           </div>
                         </td>
@@ -1076,15 +1062,14 @@ export function SmartReferenceDrawer({
                                   disabled={isRemovingThis}
                                   onClick={() => handleRemove(ref)}
                                   aria-label="Remove reference from session"
-                                  className="inline-flex items-center justify-center gap-1.5 min-w-[86px] h-7 px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
-                                  title="Gỡ bài báo khỏi phiên đọc"
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                                  title="Remove from session"
                                 >
                                   {isRemovingThis ? (
-                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                                   ) : (
-                                    <Trash2 className="w-3 h-3 text-red-500" />
+                                    <Trash2 className="w-3.5 h-3.5 text-red-500" />
                                   )}
-                                  <span>Remove</span>
                                 </button>
                               </>
                             ) : (
@@ -1095,37 +1080,35 @@ export function SmartReferenceDrawer({
                                 disabled={!canIngestOrStar || isCapacityExceeded || isIngestingThis}
                                 aria-label={
                                   !canIngestOrStar
-                                    ? "Không có bản PDF công khai — không thể ingest"
+                                    ? "No public PDF available — cannot ingest"
+                                    : isIngestingThis
+                                    ? "Ingesting reference into session"
                                     : "Ingest reference into session"
                                 }
                                 title={
                                   !canIngestOrStar
-                                    ? "Không có bản PDF công khai — không thể ingest"
+                                    ? "No public PDF available — cannot ingest"
                                     : isCapacityExceeded
-                                    ? "Phiên đọc đã đạt giới hạn tối đa 5 bài báo"
-                                    : "Nạp bài báo vào phiên đọc hiện tại"
+                                    ? "Session limit reached (max 5 papers)"
+                                    : isIngestingThis
+                                    ? "Ingesting..."
+                                    : "Ingest into session"
                                 }
                                 onClick={() => {
                                   if (!canIngestOrStar) return;
                                   handleIngest(ref.ref_index);
                                 }}
                                 className={cn(
-                                  "inline-flex items-center justify-center gap-1.5 min-w-[86px] h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                                  "inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed",
                                   !canIngestOrStar
                                     ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]"
                                     : "bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs"
                                 )}
                               >
                                 {isIngestingThis ? (
-                                  <>
-                                    <RefreshCw className="w-3 h-3 animate-spin" />
-                                    <span>Ingesting...</span>
-                                  </>
+                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                                 ) : (
-                                  <>
-                                    <Plus className="w-3 h-3" />
-                                    <span>Ingest</span>
-                                  </>
+                                  <Plus className="w-3.5 h-3.5" />
                                 )}
                               </button>
                             )}
@@ -1199,85 +1182,78 @@ export function SmartReferenceDrawer({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Left: Pagination summary + Page size + Session capacity */}
-            <div className="flex flex-wrap items-center gap-3 text-xs text-muted dark:text-zinc-400">
+            {/* Left: Compact pagination summary + Page size + Session capacity */}
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted dark:text-zinc-400">
               {filteredReferences.length > 0 && (
                 <>
                   <span data-testid="ref-pagination-info" className="tabular-nums">
-                    Showing <strong className="text-ink dark:text-zinc-200 font-sans tabular-nums">{startIndex + 1}</strong> to{" "}
-                    <strong className="text-ink dark:text-zinc-200 font-sans tabular-nums">{endIndex}</strong> of{" "}
-                    <strong className="text-ink dark:text-zinc-200 font-sans tabular-nums">{totalItems}</strong> references
+                    <strong className="text-ink dark:text-zinc-200 font-sans tabular-nums">
+                      {startIndex + 1}–{endIndex}
+                    </strong>{" "}
+                    /{" "}
+                    <strong className="text-ink dark:text-zinc-200 font-sans tabular-nums">
+                      {totalItems}
+                    </strong>
                   </span>
 
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px]">Show:</span>
-                    <select
-                      aria-label="Rows per page"
-                      value={pageSize}
-                      onChange={(e) => setPageSize(Number(e.target.value))}
-                      className="h-7 px-2 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 outline-none cursor-pointer font-sans tabular-nums"
-                    >
-                      <option value={10}>10</option>
-                      <option value={15}>15</option>
-                      <option value={20}>20</option>
-                    </select>
-                  </div>
+                  <select
+                    aria-label="Rows per page"
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                    className="h-7 px-2 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 outline-none cursor-pointer font-sans tabular-nums"
+                  >
+                    <option value={10}>10</option>
+                    <option value={15}>15</option>
+                    <option value={20}>20</option>
+                  </select>
 
                   <span aria-hidden="true" className="text-hairline dark:text-[#33302b]">|</span>
                 </>
               )}
 
-              <span data-testid="session-capacity-info" className="tabular-nums">
-                Còn trống:{" "}
+              <span
+                data-testid="session-capacity-info"
+                title="Remaining session slots"
+                className="tabular-nums"
+              >
                 <strong className="text-ink dark:text-zinc-100 font-sans tabular-nums font-semibold">
                   {remainingCapacity}/5
                 </strong>
               </span>
             </div>
 
-            {/* Right: Pagination controls + Close button */}
-            <div className="flex items-center gap-2 ml-auto">
-              {filteredReferences.length > 0 && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="ref-pagination-prev"
-                    title="Trang trước"
-                    disabled={safeCurrentPage <= 1}
-                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                    <span>Prev</span>
-                  </button>
+            {/* Right: Icon-only pagination controls */}
+            {filteredReferences.length > 0 && (
+              <div className="flex items-center gap-1.5 ml-auto">
+                <button
+                  type="button"
+                  data-testid="ref-pagination-prev"
+                  aria-label="Previous page"
+                  title="Previous page"
+                  disabled={safeCurrentPage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="w-7 h-7 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center justify-center"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
 
-                  <span className="px-2 text-xs font-sans tabular-nums text-muted dark:text-zinc-400">
-                    Page {safeCurrentPage} of {totalPages}
-                  </span>
+                <span className="px-2 text-xs font-sans tabular-nums text-muted dark:text-zinc-400">
+                  {safeCurrentPage} / {totalPages}
+                </span>
 
-                  <button
-                    type="button"
-                    data-testid="ref-pagination-next"
-                    title="Trang sau"
-                    disabled={safeCurrentPage >= totalPages}
-                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
-                  >
-                    <span>Next</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              <button
-                type="button"
-                data-testid="close-drawer-footer-btn"
-                onClick={onClose}
-                className="h-7 px-3 rounded-lg border border-hairline dark:border-[#38332c] hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink text-xs font-medium transition-colors cursor-pointer"
-              >
-                Đóng
-              </button>
-            </div>
+                <button
+                  type="button"
+                  data-testid="ref-pagination-next"
+                  aria-label="Next page"
+                  title="Next page"
+                  disabled={safeCurrentPage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="w-7 h-7 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center justify-center"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

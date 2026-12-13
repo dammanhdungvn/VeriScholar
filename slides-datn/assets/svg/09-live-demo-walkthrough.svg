@@ -1,79 +1,66 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 560" width="1500" height="560">
-  
   <defs>
     <style>
-      .t-h { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; fill: #0F172A; }
-      .t-b { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; fill: #1E293B; }
-      .t-s { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 500; fill: #475569; }
-      .t-code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; fill: #0F172A; }
-      .t-tag { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: 0.04em; }
-      .box { fill: #F1F5F9; stroke: #475569; stroke-width: 2.6; rx: 6; }
-      .box-core { fill: #F9D6D5; stroke: #475569; stroke-width: 3; rx: 6; }
-      .box-blue { fill: #EFF6FF; stroke: #2563EB; stroke-width: 2.6; rx: 6; }
-      .box-teal { fill: #F0FDFA; stroke: #0D9488; stroke-width: 2.6; rx: 6; }
-      .box-amber { fill: #FFFBEB; stroke: #D97706; stroke-width: 2.6; rx: 6; }
-      .box-green { fill: #ECFDF5; stroke: #059669; stroke-width: 2.8; rx: 6; }
-      .line-solid { stroke: #475569; stroke-width: 3.2; fill: none; }
-      .line-dash { stroke: #94A3B8; stroke-width: 2.8; stroke-dasharray: 9 7; fill: none; }
-      .line-blue { stroke: #2563EB; stroke-width: 3.4; fill: none; }
-      .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
-      .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
+      .t-h { font-family: 'Inter', 'DejaVu Sans', system-ui, sans-serif; font-weight: 700; fill: #0F172A; }
+      .t-b { font-family: 'Inter', 'DejaVu Sans', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
+      .t-s { font-family: 'Inter', 'DejaVu Sans', system-ui, sans-serif; font-weight: 500; fill: #475569; }
+      .t-w { font-family: 'Inter', 'DejaVu Sans', system-ui, sans-serif; font-weight: 700; fill: #FFFFFF; }
     </style>
-    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="116%">
       <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.08"/>
     </filter>
-    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
-    </marker>
-    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#94A3B8"/>
-    </marker>
-    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#2563EB"/>
-    </marker>
-    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#DC2626"/>
-    </marker>
-    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#0D9488"/>
-    </marker>
-    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D97706"/>
-    </marker>
+    <marker id="arr-t" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#0D9488"/></marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D97706"/></marker>
   </defs>
 
   <rect width="1500" height="560" rx="16" fill="#FFFFFF"/>
-  <rect x="40" y="46" width="430" height="468" rx="16" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="3"/>
-  <rect x="40" y="46" width="430" height="74" rx="16" fill="#1D4ED8"/>
-  <text x="255" y="94" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="25" fill="#FFFFFF">LIVE DEMO 1 · /reading</text>
-  <text data-node-label="" x="255" y="186" text-anchor="middle" class="t-h" font-size="28">HybridSearch()</text>
-  <text x="255" y="242" text-anchor="middle" class="t-s" font-size="22">Ask specific metric/method</text>
-  <text x="255" y="282" text-anchor="middle" class="t-s" font-size="22">on uploaded research paper</text>
-  <rect x="84" y="336" width="342" height="132" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="2"/>
-  <text x="255" y="388" text-anchor="middle" class="t-b" font-size="22" fill="#1E40AF">Chunking + Dense + BM25</text>
-  <text x="255" y="430" text-anchor="middle" class="t-s" font-size="20" fill="#1E3A8A">→ RRF + Grounded [Cite:N]</text>
 
-  <line x1="476" y1="280" x2="524" y2="280" stroke="#0D9488" stroke-width="5" marker-end="url(#arr-teal)"/>
+  <!-- DEMO 1: /reading -->
+  <g filter="url(#sh)">
+    <rect x="40" y="42" width="430" height="476" rx="16" fill="#FFFFFF" stroke="#0D9488" stroke-width="3"/>
+    <rect x="40" y="42" width="430" height="74" rx="16" fill="#0D9488"/>
+    <rect x="40" y="96" width="430" height="20" fill="#0D9488"/>
+  </g>
+  <text x="255" y="90" text-anchor="middle" class="t-w" font-size="24">KỊCH BẢN 1 · /reading</text>
+  <text x="255" y="176" text-anchor="middle" class="t-h" font-size="26">Đọc sâu PDF &amp; Đối soát gốc</text>
+  <text x="255" y="228" text-anchor="middle" class="t-s" font-size="20.5">Đặt câu hỏi về phương pháp /</text>
+  <text x="255" y="262" text-anchor="middle" class="t-s" font-size="20.5">công thức trên bài báo PDF gốc</text>
+  <rect x="78" y="316" width="354" height="162" rx="12" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="2"/>
+  <text x="255" y="366" text-anchor="middle" class="t-b" font-size="20.5" fill="#0F766E">Advanced RAG (Hybrid + Rerank)</text>
+  <text x="255" y="406" text-anchor="middle" class="t-s" font-size="19" fill="#115E59">→ Trả lời kèm thẻ [Cite:N]</text>
+  <text x="255" y="444" text-anchor="middle" class="t-b" font-size="19" fill="#0F766E">→ Tô sáng 2D Bbox trên PDF</text>
 
-  <rect x="535" y="46" width="430" height="468" rx="16" fill="#FFFFFF" stroke="#0D9488" stroke-width="3"/>
-  <rect x="535" y="46" width="430" height="74" rx="16" fill="#0D9488"/>
-  <text x="750" y="94" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="25" fill="#FFFFFF">LIVE DEMO 2 · /reading</text>
-  <text data-node-label="" x="750" y="186" text-anchor="middle" class="t-h" font-size="28">Planning &amp; Reflection</text>
-  <text x="750" y="242" text-anchor="middle" class="t-s" font-size="22">Ask cross-section synthesis</text>
-  <text x="750" y="282" text-anchor="middle" class="t-s" font-size="22">inspecting reasoning steps</text>
-  <rect x="579" y="336" width="342" height="132" rx="12" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="2"/>
-  <text x="750" y="388" text-anchor="middle" class="t-b" font-size="22" fill="#115E59">Thought → Tool Selection</text>
-  <text x="750" y="430" text-anchor="middle" class="t-s" font-size="20" fill="#134E4A">→ Self-Reflection Check</text>
+  <line x1="478" y1="280" x2="526" y2="280" stroke="#0D9488" stroke-width="5" marker-end="url(#arr-t)"/>
 
-  <line x1="971" y1="280" x2="1019" y2="280" stroke="#D97706" stroke-width="5" marker-end="url(#arr-amber)"/>
+  <!-- DEMO 2: /graph -->
+  <g filter="url(#sh)">
+    <rect x="535" y="42" width="430" height="476" rx="16" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="3"/>
+    <rect x="535" y="42" width="430" height="74" rx="16" fill="#1D4ED8"/>
+    <rect x="535" y="96" width="430" height="20" fill="#1D4ED8"/>
+  </g>
+  <text x="750" y="90" text-anchor="middle" class="t-w" font-size="24">KỊCH BẢN 2 · /graph</text>
+  <text x="750" y="176" text-anchor="middle" class="t-h" font-size="26">Đồ thị Tri thức &amp; arXiv</text>
+  <text x="750" y="228" text-anchor="middle" class="t-s" font-size="20.5">Hỏi so sánh phương pháp xuyên</text>
+  <text x="750" y="262" text-anchor="middle" class="t-s" font-size="20.5">nhiều bài báo &amp; chủ đề ngoài kho</text>
+  <rect x="573" y="316" width="354" height="162" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="2"/>
+  <text x="750" y="366" text-anchor="middle" class="t-b" font-size="20.5" fill="#1E40AF">GraphRAG (4 Thực thể + Wiki)</text>
+  <text x="750" y="406" text-anchor="middle" class="t-s" font-size="19" fill="#1E3A8A">→ Tự đánh giá thiếu dữ kiện</text>
+  <text x="750" y="444" text-anchor="middle" class="t-b" font-size="19" fill="#1E40AF">→ Gọi ArXivSearch() bổ sung</text>
 
-  <rect x="1030" y="46" width="430" height="468" rx="16" fill="#FFFFFF" stroke="#D97706" stroke-width="3"/>
-  <rect x="1030" y="46" width="430" height="74" rx="16" fill="#D97706"/>
-  <text x="1245" y="94" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="25" fill="#FFFFFF">LIVE DEMO 3 · /graph</text>
-  <text data-node-label="" x="1245" y="186" text-anchor="middle" class="t-h" font-size="28">ArXivSearch() Branch</text>
-  <text x="1245" y="242" text-anchor="middle" class="t-s" font-size="22">Ask out-of-library topic</text>
-  <text x="1245" y="282" text-anchor="middle" class="t-s" font-size="22">triggering live fallback</text>
-  <rect x="1074" y="336" width="342" height="132" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="2"/>
-  <text x="1245" y="388" text-anchor="middle" class="t-b" font-size="22" fill="#92400E">0 Local Hits Detected</text>
-  <text x="1245" y="430" text-anchor="middle" class="t-s" font-size="20" fill="#78350F">→ Live ArXivSearch() Tool</text>
+  <line x1="973" y1="280" x2="1021" y2="280" stroke="#D97706" stroke-width="5" marker-end="url(#arr-a)"/>
+
+  <!-- DEMO 3: /writing -->
+  <g filter="url(#sh)">
+    <rect x="1030" y="42" width="430" height="476" rx="16" fill="#FFFFFF" stroke="#D97706" stroke-width="3"/>
+    <rect x="1030" y="42" width="430" height="74" rx="16" fill="#D97706"/>
+    <rect x="1030" y="96" width="430" height="20" fill="#D97706"/>
+  </g>
+  <text x="1245" y="90" text-anchor="middle" class="t-w" font-size="24">KỊCH BẢN 3 · /writing</text>
+  <text x="1245" y="176" text-anchor="middle" class="t-h" font-size="26">Soạn thảo LaTeX Tự sửa lỗi</text>
+  <text x="1245" y="228" text-anchor="middle" class="t-s" font-size="20.5">Viết mục Related Work có nguồn</text>
+  <text x="1245" y="262" text-anchor="middle" class="t-s" font-size="20.5">từ kho tri thức &amp; biên dịch PDF</text>
+  <rect x="1068" y="316" width="354" height="162" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="2"/>
+  <text x="1245" y="366" text-anchor="middle" class="t-b" font-size="20.5" fill="#92400E">Agentic Co-Author + E2B Sandbox</text>
+  <text x="1245" y="406" text-anchor="middle" class="t-s" font-size="19" fill="#78350F">→ Trích dẫn BibTeX không ảo giác</text>
+  <text x="1245" y="444" text-anchor="middle" class="t-b" font-size="19" fill="#92400E">→ Tự phát hiện &amp; sửa lỗi LaTeX</text>
 </svg>

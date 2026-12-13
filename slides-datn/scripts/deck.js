@@ -6,6 +6,8 @@
   var timerEl = document.getElementById("deck-timer");
   var gridOverlay = document.getElementById("slide-grid-overlay");
   var backupOverlay = document.getElementById("qa-backup-overlay");
+  var notesBar = document.getElementById("speaker-notes-bar");
+  var notesText = document.getElementById("speaker-notes-text");
   var gridContainer = document.getElementById("grid-cards");
   var currentIndex = 0;
   var remainingSeconds = 15 * 60;
@@ -47,6 +49,9 @@
     }
     if (statusEl) {
       statusEl.textContent = bounded + 1 + " / " + slides.length;
+    }
+    if (notesText) {
+      notesText.textContent = slides[bounded].getAttribute("data-notes") || "";
     }
     try {
       window.history.replaceState(null, "", "#slide-" + (bounded + 1));
@@ -110,6 +115,12 @@
     backupOverlay.classList.toggle("open", nextOpen);
   }
 
+  function toggleNotes(forceState) {
+    if (!notesBar) return;
+    var nextOpen = typeof forceState === "boolean" ? forceState : !notesBar.classList.contains("open");
+    notesBar.classList.toggle("open", nextOpen);
+  }
+
   function toggleTimer() {
     if (timerHandle) {
       window.clearInterval(timerHandle);
@@ -136,6 +147,28 @@
       document.exitFullscreen();
     }
   }
+
+  var controlsHideTimer = null;
+  function syncFullscreenState() {
+    var isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    document.body.classList.toggle("is-fullscreen", isFs);
+    if (!isFs) {
+      document.body.classList.remove("show-controls");
+    }
+  }
+
+  document.addEventListener("fullscreenchange", syncFullscreenState);
+  document.addEventListener("webkitfullscreenchange", syncFullscreenState);
+  document.addEventListener("mousemove", function (ev) {
+    if (!document.body.classList.contains("is-fullscreen")) return;
+    if (window.innerHeight - ev.clientY <= 64) {
+      document.body.classList.add("show-controls");
+      if (controlsHideTimer) window.clearTimeout(controlsHideTimer);
+      controlsHideTimer = window.setTimeout(function () {
+        document.body.classList.remove("show-controls");
+      }, 2200);
+    }
+  });
 
   function printDeck() {
     window.print();
@@ -182,6 +215,9 @@
     } else if (ev.key === "b" || ev.key === "B") {
       ev.preventDefault();
       toggleBackup();
+    } else if (ev.key === "n" || ev.key === "N") {
+      ev.preventDefault();
+      toggleNotes();
     } else if (ev.key === "t" || ev.key === "T") {
       ev.preventDefault();
       toggleTimer();
@@ -198,6 +234,7 @@
       else if (action === "next") next();
       else if (action === "grid") toggleGrid();
       else if (action === "backup") toggleBackup();
+      else if (action === "notes") toggleNotes();
       else if (action === "timer") toggleTimer();
       else if (action === "fullscreen") toggleFullscreen();
       else if (action === "print") printDeck();

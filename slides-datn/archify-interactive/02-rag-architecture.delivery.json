@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "5808b761-3dd7-4210-ab8f-827cfe055c82",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/dammanhdungvn/Downloads/Workspace/VeriScholar/slides-datn/archify-ir/02-rag-architecture.json",
+  "output": "/home/dammanhdungvn/Downloads/Workspace/VeriScholar/slides-datn/archify-interactive/02-rag-architecture.html",
+  "specification": {
+    "sha256": "ffd124b2480a492af47657d8e5134a88f229be3a100b3c33711ab5146d06a285",
+    "bytes": 4457
+  },
+  "artifact": {
+    "sha256": "5b0ae3aa8021d89dec852bc8489f4e24073a909a2c738447bffcfcdadb602c20",
+    "bytes": 958527
+  }
+}

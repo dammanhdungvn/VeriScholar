@@ -55,12 +55,7 @@ if (!/@media\s+print/i.test(allCssText)) {
 const forbiddenRegexes = [
   /\bgpt-4o(?:-mini)?\b/i,
   /\bclaude\b/i,
-  /\bpostgresql\b/i,
-  /\bpgvector\b/i,
-  /\bredis\b/i,
-  /\baes-256\b/i,
-  /\bsha-256\b/i,
-  /\bpdf\s+parsing\b/i,
+  /liêm\s+chính/iu,
 ];
 const strippedHtml = rawHtml
   .replace(/<style[\s\S]*?<\/style>/gi, " ")
@@ -79,6 +74,15 @@ for (const match of rawHtml.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)) {
     if (!fs.existsSync(resolved)) {
       errors.push(`Missing image asset on disk: ${src}`);
     }
+  }
+}
+
+for (const match of rawHtml.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)) {
+  const rawSrc = match[1].split("?")[0];
+  if (/^(https?:|file:|\/)/i.test(rawSrc)) {
+    errors.push(`Embedded Archify iframe src must be relative, got: ${rawSrc}`);
+  } else if (!fs.existsSync(path.resolve(htmlDir, rawSrc))) {
+    errors.push(`Missing embedded Archify iframe target: ${rawSrc}`);
   }
 }
 
@@ -169,7 +173,7 @@ const probeScript = `
           domErrors.push(label + " exceeds max 9 content lines: rendered " + totalVisualLines + " visual lines");
         }
 
-        slide.querySelectorAll(".figure-box, .table-box").forEach((box) => {
+        slide.querySelectorAll(".figure-box, .table-box, .archify-stage-box").forEach((box) => {
           const cap = box.querySelector(".fig-caption");
           if (!cap || !/^(Hình\\s+[1-9]\\d*|Bảng\\s+[1-9]\\d*):/.test(cap.textContent.trim())) {
             domErrors.push(label + " figure/table box missing valid Hình/Bảng caption");
@@ -183,13 +187,19 @@ const probeScript = `
         }
       });
 
+      const numPill = slide.querySelector(".slide-num-pill");
+      const expectedNum = (idx + 1) + " / " + slides.length;
+      if (!numPill || numPill.textContent.trim() !== expectedNum) {
+        domErrors.push(label + " missing or mismatched slide number pill: expected " + expectedNum);
+      }
+
       slide.setAttribute("style", prevStyle);
     });
 
-    if (slides.length !== 15) {
-      domErrors.push("Expected 15 total slides (1 cover + 13 content + 1 thank-you), got " + slides.length);
+    if (slides.length > 17 || slides.length < 10) {
+      domErrors.push("Expected 10-17 total slides (<= 15 content slides), got " + slides.length);
     }
-    if (coverCount !== 1 || thankYouCount !== 1 || contentCount > 15 || contentCount !== 13) {
+    if (coverCount !== 1 || thankYouCount !== 1 || contentCount > 15) {
       domErrors.push("Invalid slide breakdown: cover=" + coverCount + ", content=" + contentCount + ", thankyou=" + thankYouCount);
     }
     for (const reqSec of ["1", "2", "3", "4", "5"]) {

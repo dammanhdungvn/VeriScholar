@@ -11,7 +11,8 @@ Mở trực tiếp tệp [`index.html`](./index.html) trên trình duyệt Chrom
 - `ArrowLeft` / `PageUp`: Quay lại slide trước (`Prev`)
 - `Home` / `End`: Về slide bìa đầu hoặc slide cảm ơn cuối
 - `G`: Bật/tắt bảng chọn nhanh toàn bộ 15 slide (`Slide Grid`)
-- `B`: Bật/tắt ngăn slide phụ dự phòng (`Q&A Backup`) chứa câu hỏi phản biện & 5 link mở **Archify Interactive Trace**
+- `N`: Bật/tắt thanh ghi chú người trình bày (`Speaker Notes`) chứa ví dụ trực quan cho từng slide
+- `B`: Bật/tắt ngăn slide phụ dự phòng (`Q&A Backup`) chứa câu hỏi phản biện & 6 link mở **Archify Interactive Trace**
 - `T`: Bắt đầu / tạm dừng đồng hồ đếm ngược `15:00`
 - `F`: Chế độ toàn màn hình (`Fullscreen`)
 - Nút `Interactive Trace` trên các slide kiến trúc (Slide 6–10): Mở trang Archify tương tác hỗ trợ zoom/pan và trace luồng dữ liệu trực tiếp khi hỏi đáp.

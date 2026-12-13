@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "VeriScholar GraphRAG — 4-Entity Knowledge Graph & Community Wiki",
+    "locale": "en",
+    "output": "slides-datn/archify-interactive/10-rag-vs-graphrag.html",
+    "feedback_links": false,
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "external": { "label": "Scholar & Multi-Paper Query" },
+        "database": { "label": "4-Entity Graph (PostgreSQL)" },
+        "backend": { "label": "Louvain & Wiki Synthesizer" },
+        "messagebus": { "label": "Entity Extraction Pipeline" },
+        "frontend": { "label": "Global Cross-Paper Answer" }
+      }
+    }
+  },
+  "components": [
+    { "id": "corpus", "type": "external", "label": "Paper Corpus", "sublabel": "100 arXiv PDFs", "pos": [40, 120], "size": [150, 62] },
+    { "id": "extractor", "type": "messagebus", "label": "Entity Extractor", "sublabel": "Triples & Embeddings", "pos": [258, 120], "size": [168, 62], "tag": "Phase 1" },
+    { "id": "n_paper", "type": "database", "label": "Paper Nodes", "sublabel": "Titles, Authors, Years", "pos": [496, 44], "size": [160, 58] },
+    { "id": "n_method", "type": "database", "label": "Method Nodes", "sublabel": "Models & Algorithms", "pos": [496, 124], "size": [160, 58], "emphasis": true },
+    { "id": "n_dataset", "type": "database", "label": "Dataset Nodes", "sublabel": "Benchmarks & Corpora", "pos": [496, 204], "size": [160, 58] },
+    { "id": "n_metric", "type": "database", "label": "MetricResult", "sublabel": "Recall@5, F1, IoU", "pos": [496, 284], "size": [160, 58] },
+    { "id": "louvain", "type": "backend", "label": "Louvain Clusters", "sublabel": "Community Detection", "pos": [736, 100], "size": [166, 62], "tag": "GraphRAG" },
+    { "id": "wiki", "type": "backend", "label": "Graph Wiki", "sublabel": "Community Summaries", "pos": [736, 214], "size": [166, 62] },
+    { "id": "answer", "type": "frontend", "label": "Global Synthesis", "sublabel": "Cross-Paper Insights", "pos": [976, 156], "size": [162, 64], "emphasis": true }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "PostgreSQL 16 + pgvector (ACID 4-Entity Graph)", "wraps": ["n_paper", "n_method", "n_dataset", "n_metric"] },
+    { "kind": "security-group", "label": "Community & Global Synthesis Layer", "wraps": ["louvain", "wiki"] }
+  ],
+  "connections": [
+    { "id": "c1", "from": "corpus", "to": "extractor", "label": "parse", "variant": "emphasis" },
+    { "id": "c2", "from": "extractor", "to": "n_paper", "label": "papers" },
+    { "id": "c3", "from": "extractor", "to": "n_method", "label": "methods", "variant": "emphasis" },
+    { "id": "c4", "from": "extractor", "to": "n_dataset", "label": "datasets" },
+    { "id": "c5", "from": "extractor", "to": "n_metric", "label": "metrics" },
+    { "id": "c6", "from": "n_method", "to": "louvain", "label": "edges", "variant": "emphasis" },
+    { "id": "c7", "from": "n_dataset", "to": "louvain", "label": "eval_on" },
+    { "id": "c8", "from": "louvain", "to": "wiki", "label": "clusters", "fromSide": "bottom", "toSide": "top", "variant": "emphasis" },
+    { "id": "c9", "from": "wiki", "to": "answer", "label": "summaries", "variant": "emphasis" },
+    { "id": "c10", "from": "louvain", "to": "answer", "label": "ego-graph", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "4-Entity Academic Schema",
+      "items": [
+        "Links Paper, Method, Dataset, and MetricResult with typed semantic edges",
+        "Stored transactionally in PostgreSQL 16 + pgvector (ACID)"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Global Cross-Paper Reasoning",
+      "items": [
+        "Louvain clustering groups related research subfields automatically",
+        "Graph Wiki answers broad synthesis and research-gap questions"
+      ]
+    }
+  ]
+}

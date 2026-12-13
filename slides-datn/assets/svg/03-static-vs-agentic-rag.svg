@@ -1,82 +1,117 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 580" width="1500" height="580">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 660" width="1320" height="660">
   
   <defs>
     <style>
-      .t-h { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; fill: #0F172A; }
-      .t-b { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; fill: #1E293B; }
-      .t-s { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 500; fill: #475569; }
-      .t-code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; fill: #0F172A; }
-      .t-tag { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: 0.04em; }
-      .box { fill: #F1F5F9; stroke: #475569; stroke-width: 2.6; rx: 6; }
-      .box-core { fill: #F9D6D5; stroke: #475569; stroke-width: 3; rx: 6; }
-      .box-blue { fill: #EFF6FF; stroke: #2563EB; stroke-width: 2.6; rx: 6; }
-      .box-teal { fill: #F0FDFA; stroke: #0D9488; stroke-width: 2.6; rx: 6; }
-      .box-amber { fill: #FFFBEB; stroke: #D97706; stroke-width: 2.6; rx: 6; }
-      .box-green { fill: #ECFDF5; stroke: #059669; stroke-width: 2.8; rx: 6; }
-      .line-solid { stroke: #475569; stroke-width: 3.2; fill: none; }
-      .line-dash { stroke: #94A3B8; stroke-width: 2.8; stroke-dasharray: 9 7; fill: none; }
-      .line-blue { stroke: #2563EB; stroke-width: 3.4; fill: none; }
-      .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
-      .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
+      .f-title { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #0F172A; }
+      .f-zone { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
+      .f-node { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #0F172A; }
+      .f-sub { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #64748B; }
+      .f-edge { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #334155; }
+      .conn { stroke: #1E293B; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-dash { stroke: #D97706; stroke-width: 2; stroke-dasharray: 6 5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .ic { stroke: #0F172A; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
     </style>
-    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
-      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.08"/>
+    <filter id="cardShadow" x="-8%" y="-10%" width="116%" height="128%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.07"/>
     </filter>
-    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#1E293B"/>
     </marker>
-    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#94A3B8"/>
-    </marker>
-    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#2563EB"/>
-    </marker>
-    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#DC2626"/>
-    </marker>
-    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#0D9488"/>
-    </marker>
-    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D97706"/>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#D97706"/>
     </marker>
   </defs>
+  <rect width="1320" height="660" rx="16" fill="#FFFFFF"/>
 
-  <rect width="1500" height="580" rx="16" fill="#FFFFFF"/>
-  <rect x="30" y="28" width="1440" height="198" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.5"/>
-  <text x="62" y="72" class="t-tag" fill="#64748B">STATIC RAG (LINEAR ONE-SHOT PIPELINE)</text>
-  <rect x="68" y="98" width="270" height="98" class="box"/>
-  <text data-node-label="" x="203" y="156" text-anchor="middle" class="t-h" font-size="26">1. Query</text>
-  <line x1="342" y1="147" x2="484" y2="147" class="line-blue" marker-end="url(#arr-blue)"/>
-  <rect x="496" y="98" width="390" height="98" class="box-blue"/>
-  <text data-node-label="" x="691" y="142" text-anchor="middle" class="t-h" font-size="25">2. Single Retrieval</text>
-  <text x="691" y="176" text-anchor="middle" class="t-s" font-size="20">No retry if context is weak</text>
-  <line x1="890" y1="147" x2="1032" y2="147" class="line-blue" marker-end="url(#arr-blue)"/>
-  <rect x="1044" y="98" width="388" height="98" class="box"/>
-  <text data-node-label="" x="1238" y="142" text-anchor="middle" class="t-h" font-size="25">3. Generate Answer</text>
-  <text x="1238" y="176" text-anchor="middle" class="t-s" font-size="20">Propagates retrieval misses</text>
+  <!-- Main Lavender Zone: ReAct Agentic Loop -->
+  
+  <rect x="26" y="22" width="1268" height="614" rx="12" fill="#F3EEFF" stroke="#A78BFA" stroke-width="1.8"/>
+  <g transform="translate(44, 38) scale(0.95)"><path d="M 20 11 A 8 8 0 0 0 6.3 5.3 L 4 8" class="ic"/><path d="M 4 4 V 8 H 8" class="ic"/><path d="M 4 13 A 8 8 0 0 0 17.7 18.7 L 20 16" class="ic"/><path d="M 20 20 V 16 H 16" class="ic"/></g>
+  <text x="76" y="56" class="f-zone" font-size="20">Agentic RAG — Máy trạng thái ReAct (Suy luận → Gọi công cụ → Quan sát)</text>
 
-  <rect x="30" y="256" width="1440" height="296" rx="14" fill="#FFFBEB" stroke="#F59E0B" stroke-width="2.8"/>
-  <text x="62" y="302" class="t-tag" fill="#B45309">AGENTIC RAG (REACT REASONING + MULTI-TOOL LOOP)</text>
-  <rect x="62" y="352" width="228" height="114" class="box"/>
-  <text data-node-label="" x="176" y="404" text-anchor="middle" class="t-h" font-size="25">User Query</text>
-  <text x="176" y="438" text-anchor="middle" class="t-s" font-size="20">Multi-facet ask</text>
-  <line x1="294" y1="409" x2="386" y2="409" class="line-amber" marker-end="url(#arr-amber)"/>
-  <rect x="398" y="336" width="296" height="146" class="box-core"/>
-  <text data-node-label="" x="546" y="392" text-anchor="middle" class="t-h" font-size="27">ReAct Agent</text>
-  <text x="546" y="430" text-anchor="middle" class="t-s" font-size="21">Thought → Action</text>
-  <text x="546" y="460" text-anchor="middle" class="t-s" font-size="20">→ Observation Loop</text>
-  <path d="M 694 385 L 754 385 L 754 354 L 806 354" class="line-teal" marker-end="url(#arr-teal)"/>
-  <path d="M 694 434 L 754 434 L 754 474 L 806 474" class="line-blue" marker-end="url(#arr-blue)"/>
-  <rect x="818" y="308" width="298" height="92" class="box-teal"/>
-  <text data-node-label="" x="967" y="348" text-anchor="middle" class="t-code" font-size="23">HybridSearch()</text>
-  <text x="967" y="380" text-anchor="middle" class="t-s" font-size="19">Internal Knowledge</text>
-  <rect x="818" y="428" width="298" height="92" class="box-blue"/>
-  <text data-node-label="" x="967" y="468" text-anchor="middle" class="t-code" font-size="23">ArXivSearch()</text>
-  <text x="967" y="500" text-anchor="middle" class="t-s" font-size="19">External + Rewrite</text>
-  <path d="M 1116 354 L 1164 354 L 1164 409 L 1204 409" class="line-teal" marker-end="url(#arr-teal)"/>
-  <path d="M 1116 474 L 1164 474 L 1164 409 L 1204 409" class="line-blue" marker-end="url(#arr-blue)"/>
-  <rect x="1216" y="344" width="224" height="130" class="box-green"/>
-  <text data-node-label="" x="1328" y="402" text-anchor="middle" class="t-h" font-size="25" fill="#065F46">Self-Checked</text>
-  <text x="1328" y="440" text-anchor="middle" class="t-s" font-size="21" fill="#064E3B">Cited Answer</text>
+  <!-- Left: Task + Thought/Plan -->
+  
+  <g filter="url(#cardShadow)">
+    <rect x="52" y="232" width="184" height="104" rx="14" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2"/>
+  </g>
+  <g transform="translate(70, 272)"><circle cx="12" cy="8" r="4" class="ic"/><path d="M 4 20 C 4 16.2 7.6 14 12 14 C 16.4 14 20 16.2 20 20" class="ic"/></g>
+  <text x="164" y="279" text-anchor="middle" class="f-node" font-size="18.5">Writing Task</text>
+       <text x="164" y="302" text-anchor="middle" class="f-sub" font-size="15.5">Viết bài LaTeX</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="284" y="232" width="226" height="104" rx="14" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2"/>
+  </g>
+  <g transform="translate(302, 272)"><path d="M 12 2 L 14.5 9.5 L 22 12 L 14.5 14.5 L 12 22 L 9.5 14.5 L 2 12 L 9.5 9.5 Z" class="ic"/></g>
+  <text x="417" y="279" text-anchor="middle" class="f-node" font-size="18.5">ReAct Agent</text>
+       <text x="417" y="302" text-anchor="middle" class="f-sub" font-size="15.5">Memory + Planning</text>
+
+  <line x1="236" y1="284" x2="280" y2="284" class="conn" marker-end="url(#arr)"/>
+
+  <!-- Middle Blue Zone: 3 Tool Groups -->
+  <rect x="562" y="88" width="356" height="392" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
+  <text x="584" y="118" class="f-zone" font-size="18" fill="#1E3A8A">3 Nhóm Công cụ Chuyên biệt</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="584" y="140" width="312" height="92" rx="14" fill="#FFFFFF" stroke="#60A5FA" stroke-width="2"/>
+  </g>
+  <g transform="translate(602, 174)"><circle cx="10.5" cy="10.5" r="6.5" class="ic"/><line x1="15.5" y1="15.5" x2="21" y2="21" class="ic"/></g>
+  <text x="760" y="181" text-anchor="middle" class="f-node" font-size="18.5">Search</text>
+       <text x="760" y="204" text-anchor="middle" class="f-sub" font-size="15.5">HybridSearch, ArXivSearch</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="584" y="252" width="312" height="92" rx="14" fill="#FFFFFF" stroke="#34D399" stroke-width="2"/>
+  </g>
+  <g transform="translate(602, 286)"><circle cx="6" cy="12" r="2.8" class="ic"/><circle cx="18" cy="6" r="2.8" class="ic"/><circle cx="18" cy="18" r="2.8" class="ic"/><line x1="8.6" y1="10.7" x2="15.4" y2="7.3" class="ic"/><line x1="8.6" y1="13.3" x2="15.4" y2="16.7" class="ic"/></g>
+  <text x="760" y="293" text-anchor="middle" class="f-node" font-size="18.5">Knowledge Graph</text>
+       <text x="760" y="316" text-anchor="middle" class="f-sub" font-size="15.5">GraphRAG &amp; Wiki</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="584" y="364" width="312" height="92" rx="14" fill="#FFFFFF" stroke="#F59E0B" stroke-width="2"/>
+  </g>
+  <g transform="translate(602, 398)"><rect x="3" y="4" width="18" height="16" rx="2.5" class="ic"/><path d="M 7 9 L 10 12 L 7 15" class="ic"/><line x1="12" y1="15" x2="17" y2="15" class="ic"/></g>
+  <text x="760" y="405" text-anchor="middle" class="f-node" font-size="18.5">LaTeX Sandbox</text>
+       <text x="760" y="428" text-anchor="middle" class="f-sub" font-size="15.5">E2B Compile &amp; Self-Heal</text>
+
+  <!-- Agent -> 3 Tools -->
+  <path d="M 510 264 H 536 V 186 H 580" class="conn" marker-end="url(#arr)"/>
+  <line x1="510" y1="284" x2="580" y2="284" class="conn" marker-end="url(#arr)"/>
+  <path d="M 510 304 H 536 V 410 H 580" class="conn" marker-end="url(#arr)"/>
+
+  <!-- Right: Observation Gate + Grounded Output -->
+  
+  <g filter="url(#cardShadow)">
+    <rect x="976" y="232" width="198" height="104" rx="14" fill="#FFFFFF" stroke="#F59E0B" stroke-width="2"/>
+  </g>
+  <g transform="translate(994, 272)"><path d="M 12 3 L 20 6 V 12 C 20 16.8 16.6 20 12 21.5 C 7.4 20 4 16.8 4 12 V 6 Z" class="ic"/><path d="M 8.5 12 L 11 14.5 L 15.8 9.5" class="ic"/></g>
+  <text x="1095" y="279" text-anchor="middle" class="f-node" font-size="18.5">Observation</text>
+       <text x="1095" y="302" text-anchor="middle" class="f-sub" font-size="15.5">Đủ nguồn &amp; OK?</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="976" y="424" width="286" height="98" rx="14" fill="#FFFFFF" stroke="#34D399" stroke-width="2"/>
+  </g>
+  <g transform="translate(994, 461)"><path d="M 4 11 H 9 V 17 H 4 Z M 9 11 C 9 7 6.5 5 4 5" class="ic"/><path d="M 14 11 H 19 V 17 H 14 Z M 19 11 C 19 7 16.5 5 14 5" class="ic"/></g>
+  <text x="1139" y="468" text-anchor="middle" class="f-node" font-size="18.5">Grounded LaTeX</text>
+       <text x="1139" y="491" text-anchor="middle" class="f-sub" font-size="15.5">BibTeX &amp; [Cite:N]</text>
+
+  <!-- 3 Tools -> Observation -->
+  <path d="M 896 186 H 942 V 284 H 972" class="conn" marker-end="url(#arr)"/>
+  <line x1="896" y1="284" x2="972" y2="284" class="conn" marker-end="url(#arr)"/>
+  <path d="M 896 410 H 942 V 284 H 972" class="conn" marker-end="url(#arr)"/>
+
+  <!-- Pass -> Output -->
+  <line x1="1075" y1="336" x2="1075" y2="420" class="conn" marker-end="url(#arr)"/>
+  
+  <rect x="1022.9" y="365" width="104.2" height="24" rx="6" fill="#F3EEFF"/>
+  <text x="1075" y="382" text-anchor="middle" class="f-edge" font-size="15.5">Đạt chuẩn</text>
+
+  <!-- REAL FEEDBACK LOOP: Observation (Fail) -> ReAct Agent -->
+  <path d="M 1075 232 V 568 Q 1075 578 1065 578 H 407 Q 397 578 397 568 V 340" class="conn-dash" marker-end="url(#arr-a)" style="display:none;"/>
+  <path d="M 1174 284 H 1244 Q 1254 284 1254 294 V 572 Q 1254 582 1244 582 H 407 Q 397 582 397 572 V 340" class="conn-dash" marker-end="url(#arr-a)"/>
+  
+  <rect x="403.7" y="569" width="672.6" height="24" rx="6" fill="#FFFBEB"/>
+  <text x="740" y="586" text-anchor="middle" class="f-edge" font-size="15.5">Chưa đạt (Thiếu nguồn / Lỗi LaTeX) → Lặp lại kế hoạch &amp; sửa lỗi</text>
+
+  <circle r="4.5" fill="#2563EB" opacity="0.92"><animateMotion dur="3.4s" begin="0s" repeatCount="indefinite" path="M 236 284 H 536 V 186 H 942 V 284 H 976"/></circle>
+  <circle r="4.5" fill="#0D9488" opacity="0.92"><animateMotion dur="2.6s" begin="0.6s" repeatCount="indefinite" path="M 510 284 H 976"/></circle>
+  <circle r="4.5" fill="#D97706" opacity="0.92"><animateMotion dur="4.4s" begin="1.0s" repeatCount="indefinite" path="M 1174 284 H 1254 V 582 H 397 V 340"/></circle>
 </svg>

@@ -18,11 +18,14 @@ fs.mkdirSync(WORK_DIR, { recursive: true });
 const SKIP_ARCHIFY = process.argv.includes("--svg-only");
 
 const ARCHIFY_SPECS = [
+  { stem: "02-rag-architecture", type: "architecture" },
   { stem: "04-overall-ai-architecture", type: "architecture" },
   { stem: "05-chunking-indexing-pipeline", type: "dataflow" },
   { stem: "06-hybrid-retrieval-rrf", type: "dataflow" },
   { stem: "07-agentic-rag-react-branches", type: "workflow" },
   { stem: "08-self-reflection-grounding", type: "workflow" },
+  { stem: "10-rag-vs-graphrag", type: "architecture" },
+  { stem: "11-tech-stack-hexagonal", type: "architecture" },
 ];
 
 if (!SKIP_ARCHIFY) {
