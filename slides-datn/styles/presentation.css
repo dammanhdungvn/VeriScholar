@@ -536,13 +536,68 @@ body {
 
 .figure-box > img {
   max-width: 100%;
-  max-height: 600px;
+  max-height: 615px;
   width: auto;
   height: auto;
   flex: 1;
   min-height: 0;
   object-fit: contain;
 }
+
+/* ==================== SILKY 60FPS CONTINUOUS FLOW & NODE GLOW ==================== */
+.arch-svg-host {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.arch-svg-host svg.arch-svg {
+  max-width: 100%;
+  max-height: 520px;
+  width: auto;
+  height: auto;
+  display: block;
+}
+
+/* Scientific 2-Column Strip: WHEN TO USE | TRADE-OFF (Inspired by X Reference Cards) */
+.tradeoff-strip {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  border-top: 1.5px solid #E2E8F0;
+  padding: 12px 10px 4px;
+  flex-shrink: 0;
+}
+
+.tradeoff-col {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 22px;
+  line-height: 1.32;
+  color: var(--text-body);
+}
+
+.tradeoff-col:first-child {
+  padding-right: 18px;
+  border-right: 1.5px solid #E2E8F0;
+}
+
+.tradeoff-kicker {
+  font-size: 16.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tradeoff-kicker.use   { color: #047857; }
+.tradeoff-kicker.limit { color: #B45309; }
 
 .fig-caption {
   font-size: 32px;
@@ -553,69 +608,122 @@ body {
   flex-shrink: 0;
 }
 
-/* ==================== SLIDE 9: TECH STACK ==================== */
-.tech-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 24px 26px;
-  width: 100%;
-  flex: 1;
-  align-content: center;
-}
-
-.tech-card {
-  background: var(--surface);
-  border: 1.5px solid var(--border);
-  border-left: 7px solid var(--navy);
-  border-radius: 16px;
-  padding: 28px 30px;
+/* ==================== SLIDE 10: 4-LAYER LABELED TECH STACK ==================== */
+.stack-layers {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  width: 100%;
+  flex: 1;
+  justify-content: center;
 }
 
-.tech-card.t-blue { border-left-color: var(--blue); }
-.tech-card.t-teal { border-left-color: var(--teal); }
-.tech-card.t-navy { border-left-color: var(--navy); }
-.tech-card.t-amber { border-left-color: var(--amber); }
+.stack-row {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 18px;
+  align-items: stretch;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-left: 7px solid var(--navy);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
 
-.tech-card-head {
+.stack-row.r-blue  { border-left-color: #2563EB; background: #F8FAFF; }
+.stack-row.r-teal  { border-left-color: #0D9488; background: #F2FDFB; }
+.stack-row.r-navy  { border-left-color: #0F294A; background: #F8FAFC; }
+.stack-row.r-amber { border-left-color: #D97706; background: #FFFDF5; }
+
+.stack-row-label {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding-right: 12px;
+  border-right: 1.5px solid #E2E8F0;
+}
+
+.stack-row-num {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.stack-row-name {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.2;
+}
+
+.stack-chips {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 }
 
-.tech-card-title {
-  font-size: 30px;
-  font-weight: 800;
-  color: var(--navy);
-}
-
-.tech-logos-row {
+.tech-chip {
+  background: #FFFFFF;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 15px 18px;
   display: flex;
   align-items: center;
-  gap: 18px;
-  background: #FFFFFF;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 18px;
-  height: 82px;
+  gap: 16px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
 }
 
-.tech-logos-row img {
-  max-height: 54px;
-  max-width: 118px;
+.tech-chip-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 11px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 6px;
+}
+
+.tech-chip-icon img {
+  max-width: 40px;
+  max-height: 40px;
   width: auto;
   height: auto;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: 6px;
 }
 
-.tech-reason {
-  font-size: 25px;
-  font-weight: 600;
+.tech-chip-glyph {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--navy);
+}
+
+.tech-chip-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tech-chip-name {
+  font-size: 23px;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.18;
+}
+
+.tech-chip-role {
+  font-size: 18px;
+  font-weight: 500;
   color: var(--text-body);
+  line-height: 1.24;
 }
 
 /* ==================== SLIDE 10: DEMO 3 SCREENS ==================== */
@@ -726,8 +834,27 @@ body {
   border: 1.5px solid var(--border);
   border-top: 5px solid var(--teal);
   border-radius: 14px;
-  padding: 22px 18px;
+  padding: 20px 18px;
   text-align: center;
+}
+
+.metric-legend {
+  background: #F8FAFC;
+  border: 1.5px solid #E2E8F0;
+  border-left: 5px solid var(--navy);
+  border-radius: 12px;
+  padding: 14px 22px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 28px;
+  font-size: 21px;
+  line-height: 1.35;
+  color: var(--text-body);
+}
+
+.metric-legend strong {
+  color: var(--navy);
+  font-weight: 800;
 }
 
 /* ==================== SLIDE 12: CONCLUSION ==================== */
@@ -743,11 +870,11 @@ body {
   border: 1.5px solid var(--border);
   border-top: 6px solid var(--navy);
   border-radius: 18px;
-  padding: 38px 40px;
+  padding: 36px 40px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  min-height: 300px;
+  gap: 20px;
+  min-height: 360px;
   justify-content: flex-start;
 }
 
@@ -758,7 +885,23 @@ body {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
+}
+
+.concl-item {
+  font-size: 29px;
+  line-height: 1.38;
+  color: var(--text-body);
+  padding-left: 20px;
+  position: relative;
+}
+
+.concl-item::before {
+  content: "•";
+  position: absolute;
+  left: 0;
+  color: var(--blue);
+  font-weight: 900;
 }
 
 .bullet-item::before {

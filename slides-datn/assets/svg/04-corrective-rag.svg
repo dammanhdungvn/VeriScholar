@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="crag" data-total-steps="8">
+  
+  <defs>
+    <style>
+      .f-zone { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
+      .f-node { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #0F172A; }
+      .f-sub  { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #64748B; }
+      .f-edge { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #334155; }
+      .conn      { stroke: #94A3B8; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-blue { stroke: #93C5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-purp { stroke: #C4B5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-teal { stroke: #5EEAD4; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-amb  { stroke: #FCD34D; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-red  { stroke: #FCA5A5; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .flow-blue { stroke: #2563EB; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-purp { stroke: #7C3AED; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-teal { stroke: #0D9488; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-amb  { stroke: #D97706; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-red  { stroke: #DC2626; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      @keyframes edgeFlow { from { stroke-dashoffset: 22; } to { stroke-dashoffset: 0; } }
+      .ic { stroke: #0F172A; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <filter id="cardShadow-crag" x="-10%" y="-12%" width="120%" height="132%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+    <marker id="arr-b-crag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563EB"/></marker>
+    <marker id="arr-p-crag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7C3AED"/></marker>
+    <marker id="arr-t-crag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#0D9488"/></marker>
+    <marker id="arr-a-crag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#D97706"/></marker>
+    <marker id="arr-r-crag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#DC2626"/></marker>
+  </defs>
+  <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
+
+  
+  <g>
+    <rect x="26" y="16" width="1268" height="588" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.8"/>
+    <g transform="translate(44, 31) scale(0.95)"><path d="M 4 16 A 8 8 0 1 1 20 16" class="ic"/><line x1="12" y1="16" x2="16.5" y2="10.5" class="ic"/><circle cx="12" cy="16" r="1.5" class="ic"/></g>
+    <text x="76" y="49" class="f-zone" font-size="19.5">Corrective RAG (CRAG) — Relevance Evaluation &amp; Context Correction Gate</text>
+  </g>
+
+  <!-- Left Retrieval Chain -->
+  
+  <g class="arch-node" data-steps="1">
+    <rect class="node-card" x="48" y="260" width="164" height="92" rx="14" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2" filter="url(#cardShadow-crag)"/>
+    <g transform="translate(62, 294)"><circle cx="12" cy="8" r="4" class="ic"/><path d="M 4 20 C 4 16.2 7.6 14 12 14 C 16.4 14 20 16.2 20 20" class="ic"/></g>
+    <text x="148" y="301" text-anchor="middle" class="f-node" font-size="16.5">User Query</text>
+         <text x="148" y="323" text-anchor="middle" class="f-sub" font-size="13.8">Question</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="2">
+    <rect class="node-card" x="248" y="260" width="178" height="92" rx="14" fill="#FFFFFF" stroke="#60A5FA" stroke-width="2" filter="url(#cardShadow-crag)"/>
+    <g transform="translate(262, 294)"><circle cx="10.5" cy="10.5" r="6.5" class="ic"/><line x1="15.5" y1="15.5" x2="21" y2="21" class="ic"/></g>
+    <text x="355" y="301" text-anchor="middle" class="f-node" font-size="16.5">Retriever</text>
+         <text x="355" y="323" text-anchor="middle" class="f-sub" font-size="13.8">Top-K Chunks</text>
+    
+  </g>
+
+  <!-- Center-Left Decision Diamond: Retrieval Evaluator -->
+  
+  <g class="arch-node" data-steps="3">
+    <polygon class="node-card" points="546,234 640,306 546,378 452,306" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.2" stroke-linejoin="round" filter="url(#cardShadow-crag)"/>
+    <text x="546" y="302" text-anchor="middle" class="f-node" font-size="17">Retrieval</text>
+    <text x="546" y="323" text-anchor="middle" class="f-sub" font-size="14">Evaluator</text>
+  </g>
+
+  
+  <g class="arch-edge" data-steps="1">
+    <path d="M 212 306 H 244" class="conn-purp"/>
+    <path d="M 212 306 H 244" class="flow-purp" marker-end="url(#arr-p-crag)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="2">
+    <path d="M 426 306 H 448" class="conn-blue"/>
+    <path d="M 426 306 H 448" class="flow-blue" marker-end="url(#arr-b-crag)"/>
+  </g>
+
+  <!-- 3 COLOR-CODED CORRECTION BRANCHES (Green / Amber / Red) -->
+  <!-- Branch 1: CORRECT (Green) -->
+  <rect x="698" y="84" width="268" height="128" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
+  <rect x="716" y="96" width="110" height="24" rx="12" fill="#10B981"/>
+  <text x="771" y="113" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="12.5" fill="#FFFFFF">✓ CORRECT</text>
+  
+  <g class="arch-node" data-steps="4">
+    <rect class="node-card" x="714" y="128" width="236" height="72" rx="14" fill="#FFFFFF" stroke="#10B981" stroke-width="2" filter="url(#cardShadow-crag)"/>
+    <g transform="translate(728, 152)"><polygon points="3,4 21,4 14,12.5 14,19 10,21 10,12.5" class="ic"/></g>
+    <text x="850" y="159" text-anchor="middle" class="f-node" font-size="18">Refine Knowledge</text>
+         <text x="850" y="181" text-anchor="middle" class="f-sub" font-size="15">Extract Relevant Facts</text>
+    
+  </g>
+
+  <!-- Branch 2: AMBIGUOUS (Amber) -->
+  <rect x="698" y="242" width="268" height="128" rx="14" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.8"/>
+  <rect x="716" y="254" width="126" height="24" rx="12" fill="#D97706"/>
+  <text x="779" y="271" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="12.5" fill="#FFFFFF">⚠ AMBIGUOUS</text>
+  
+  <g class="arch-node" data-steps="4">
+    <rect class="node-card" x="714" y="286" width="236" height="72" rx="14" fill="#FFFFFF" stroke="#D97706" stroke-width="2" filter="url(#cardShadow-crag)"/>
+    <g transform="translate(728, 310)"><circle cx="10.5" cy="10.5" r="6.5" class="ic"/><line x1="15.5" y1="15.5" x2="21" y2="21" class="ic"/></g>
+    <text x="850" y="317" text-anchor="middle" class="f-node" font-size="18">Refine + Web Search</text>
+         <text x="850" y="339" text-anchor="middle" class="f-sub" font-size="15">Supplement Evidence</text>
+    
+  </g>
+
+  <!-- Branch 3: INCORRECT (Red) -->
+  <rect x="698" y="400" width="268" height="128" rx="14" fill="#FEF2F2" stroke="#F87171" stroke-width="1.8"/>
+  <rect x="716" y="412" width="122" height="24" rx="12" fill="#DC2626"/>
+  <text x="777" y="429" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="12.5" fill="#FFFFFF">✕ INCORRECT</text>
+  
+  <g class="arch-node" data-steps="4">
+    <rect class="node-card" x="714" y="444" width="236" height="72" rx="14" fill="#FFFFFF" stroke="#DC2626" stroke-width="2" filter="url(#cardShadow-crag)"/>
+    <g transform="translate(728, 468)"><circle cx="12" cy="12" r="9" class="ic"/><ellipse cx="12" cy="12" rx="4" ry="9" class="ic"/><line x1="3" y1="12" x2="21" y2="12" class="ic"/></g>
+    <text x="850" y="475" text-anchor="middle" class="f-node" font-size="18">Discard &amp; Fallback</text>
+         <text x="850" y="497" text-anchor="middle" class="f-sub" font-size="15">External Web Search</text>
+    
+  </g>
+
+  <!-- Evaluator -> 3 Branches (Step 3) -->
+  
+  <g class="arch-edge" data-steps="3">
+    <path d="M 640 306 H 668 V 164 H 710" class="conn-teal"/>
+    <path d="M 640 306 H 668 V 164 H 710" class="flow-teal" marker-end="url(#arr-t-crag)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="3">
+    <path d="M 640 306 H 710" class="conn-amb"/>
+    <path d="M 640 306 H 710" class="flow-amb" marker-end="url(#arr-a-crag)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="3">
+    <path d="M 640 306 H 668 V 480 H 710" class="conn-red"/>
+    <path d="M 640 306 H 668 V 480 H 710" class="flow-red" marker-end="url(#arr-r-crag)"/>
+  </g>
+
+  <!-- Right Column: Converge -> Refined Context -> LLM -> Verified Answer -->
+  
+  <g class="arch-node" data-steps="5">
+    <rect class="node-card" x="1038" y="128" width="230" height="88" rx="14" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2" filter="url(#cardShadow-crag)"/>
+    <g transform="translate(1052, 160)"><rect x="4" y="2" width="16" height="20" rx="2" class="ic"/><line x1="8" y1="8" x2="16" y2="8" class="ic"/><line x1="8" y1="12" x2="16" y2="12" class="ic"/><line x1="8" y1="16" x2="12" y2="16" class="ic"/></g>
+    <text x="1171" y="167" text-anchor="middle" class="f-node" font-size="18">Refined Context</text>
+         <text x="1171" y="189" text-anchor="middle" class="f-sub" font-size="15">Query + Clean Evidence</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="6">
+    <rect class="node-card" x="1038" y="274" width="230" height="88" rx="14" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2" filter="url(#cardShadow-crag)"/>
+    <g transform="translate(1052, 306)"><path d="M 9.5 4 A 3.5 3.5 0 0 0 6 7.5 A 3 3 0 0 0 4.5 13 A 3.5 3.5 0 0 0 8 19 H 11 V 4 Z" class="ic"/><path d="M 14.5 4 A 3.5 3.5 0 0 1 18 7.5 A 3 3 0 0 1 19.5 13 A 3.5 3.5 0 0 1 16 19 H 13 V 4 Z" class="ic"/></g>
+    <text x="1171" y="313" text-anchor="middle" class="f-node" font-size="18">LLM Generation</text>
+         <text x="1171" y="335" text-anchor="middle" class="f-sub" font-size="15">Grounded Synthesis</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="7,8">
+    <rect class="node-card" x="1038" y="424" width="230" height="88" rx="14" fill="#FFFFFF" stroke="#34D399" stroke-width="2" filter="url(#cardShadow-crag)"/>
+    <g transform="translate(1052, 456)"><circle cx="12" cy="12" r="9" class="ic"/><polyline points="8,12.5 11,15.5 16.5,9.5" class="ic"/></g>
+    <text x="1171" y="463" text-anchor="middle" class="f-node" font-size="18">Verified Answer</text>
+         <text x="1171" y="485" text-anchor="middle" class="f-sub" font-size="15">Low Hallucination</text>
+    
+  </g>
+
+  <!-- 3 Branches -> Refined Context (Step 4) -->
+  
+  <g class="arch-edge" data-steps="4">
+    <path d="M 950 164 H 1034" class="conn-teal"/>
+    <path d="M 950 164 H 1034" class="flow-teal" marker-end="url(#arr-t-crag)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="4">
+    <path d="M 950 322 H 996 V 172 H 1034" class="conn-amb"/>
+    <path d="M 950 322 H 996 V 172 H 1034" class="flow-amb" marker-end="url(#arr-a-crag)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="4">
+    <path d="M 950 480 H 1008 V 184 H 1034" class="conn-red"/>
+    <path d="M 950 480 H 1008 V 184 H 1034" class="flow-red" marker-end="url(#arr-r-crag)"/>
+  </g>
+
+  <!-- Refined Context -> LLM -> Verified Answer -->
+  
+  <g class="arch-edge" data-steps="5">
+    <path d="M 1153 216 V 270" class="conn-purp"/>
+    <path d="M 1153 216 V 270" class="flow-purp" marker-end="url(#arr-p-crag)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="6">
+    <path d="M 1153 362 V 420" class="conn-teal"/>
+    <path d="M 1153 362 V 420" class="flow-teal" marker-end="url(#arr-t-crag)"/>
+  </g>
+</svg>

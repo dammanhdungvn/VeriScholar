@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="react" data-total-steps="8">
+  
+  <defs>
+    <style>
+      .f-zone { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
+      .f-node { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #0F172A; }
+      .f-sub  { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #64748B; }
+      .f-edge { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #334155; }
+      .conn      { stroke: #94A3B8; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-blue { stroke: #93C5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-purp { stroke: #C4B5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-teal { stroke: #5EEAD4; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-amb  { stroke: #FCD34D; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-red  { stroke: #FCA5A5; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .flow-blue { stroke: #2563EB; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-purp { stroke: #7C3AED; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-teal { stroke: #0D9488; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-amb  { stroke: #D97706; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-red  { stroke: #DC2626; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      @keyframes edgeFlow { from { stroke-dashoffset: 22; } to { stroke-dashoffset: 0; } }
+      .ic { stroke: #0F172A; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <filter id="cardShadow-react" x="-10%" y="-12%" width="120%" height="132%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+    <marker id="arr-b-react" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563EB"/></marker>
+    <marker id="arr-p-react" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7C3AED"/></marker>
+    <marker id="arr-t-react" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#0D9488"/></marker>
+    <marker id="arr-a-react" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#D97706"/></marker>
+    <marker id="arr-r-react" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#DC2626"/></marker>
+  </defs>
+  <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
+
+  
+  <g>
+    <rect x="26" y="16" width="1268" height="588" rx="14" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.8"/>
+    <g transform="translate(44, 31) scale(0.95)"><path d="M 20 11 A 8 8 0 0 0 6.3 5.3 L 4 8" class="ic"/><path d="M 4 4 V 8 H 8" class="ic"/><path d="M 4 13 A 8 8 0 0 0 17.7 18.7 L 20 16" class="ic"/><path d="M 20 20 V 16 H 16" class="ic"/></g>
+    <text x="76" y="49" class="f-zone" font-size="19.5">ReAct Pattern — Synergizing Reasoning and Acting (Yao et al., 2023)</text>
+  </g>
+
+  
+  <g class="arch-node" data-steps="1">
+    <rect class="node-card" x="56" y="236" width="196" height="100" rx="14" fill="#FFFFFF" stroke="#60A5FA" stroke-width="2" filter="url(#cardShadow-react)"/>
+    <g transform="translate(70, 274)"><circle cx="12" cy="8" r="4" class="ic"/><path d="M 4 20 C 4 16.2 7.6 14 12 14 C 16.4 14 20 16.2 20 20" class="ic"/></g>
+    <text x="172" y="281" text-anchor="middle" class="f-node" font-size="18">User Goal</text>
+         <text x="172" y="303" text-anchor="middle" class="f-sub" font-size="15">Initial Prompt</text>
+    
+  </g>
+
+  
+  <g class="arch-node" data-steps="2,5">
+    <rect class="node-card" x="344" y="108" width="300" height="106" rx="14" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2" filter="url(#cardShadow-react)"/>
+    <g transform="translate(358, 149)"><path d="M 9.5 4 A 3.5 3.5 0 0 0 6 7.5 A 3 3 0 0 0 4.5 13 A 3.5 3.5 0 0 0 8 19 H 11 V 4 Z" class="ic"/><path d="M 14.5 4 A 3.5 3.5 0 0 1 18 7.5 A 3 3 0 0 1 19.5 13 A 3.5 3.5 0 0 1 16 19 H 13 V 4 Z" class="ic"/></g>
+    <text x="512" y="156" text-anchor="middle" class="f-node" font-size="18">1. Thought (Reasoning)</text>
+         <text x="512" y="178" text-anchor="middle" class="f-sub" font-size="15">Analyze &amp; Plan Next Step</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="3,6">
+    <rect class="node-card" x="760" y="108" width="300" height="106" rx="14" fill="#FFFFFF" stroke="#2563EB" stroke-width="2" filter="url(#cardShadow-react)"/>
+    <g transform="translate(774, 149)"><path d="M 14.7 6.3 A 4.5 4.5 0 0 0 9.6 12.6 L 4 18.2 L 5.8 20 L 11.4 14.4 A 4.5 4.5 0 0 0 17.7 9.3 L 15.2 11.8 L 12.2 8.8 Z" class="ic"/></g>
+    <text x="928" y="156" text-anchor="middle" class="f-node" font-size="18">2. Action (Tool Call)</text>
+         <text x="928" y="178" text-anchor="middle" class="f-sub" font-size="15">Select &amp; Invoke Tool</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="4,7">
+    <rect class="node-card" x="552" y="398" width="316" height="106" rx="14" fill="#FFFFFF" stroke="#D97706" stroke-width="2" filter="url(#cardShadow-react)"/>
+    <g transform="translate(566, 439)"><path d="M 2 12 C 4.5 7 8 5 12 5 C 16 5 19.5 7 22 12 C 19.5 17 16 19 12 19 C 8 19 4.5 17 2 12 Z" class="ic"/><circle cx="12" cy="12" r="3" class="ic"/></g>
+    <text x="728" y="446" text-anchor="middle" class="f-node" font-size="18">3. Observation (Feedback)</text>
+         <text x="728" y="468" text-anchor="middle" class="f-sub" font-size="15">Inspect Result &amp; Reflect</text>
+    
+  </g>
+
+  
+  <g class="arch-node" data-steps="8">
+    <rect class="node-card" x="1078" y="398" width="192" height="106" rx="14" fill="#FFFFFF" stroke="#34D399" stroke-width="2" filter="url(#cardShadow-react)"/>
+    <g transform="translate(1092, 439)"><circle cx="12" cy="12" r="9" class="ic"/><polyline points="8,12.5 11,15.5 16.5,9.5" class="ic"/></g>
+    <text x="1192" y="446" text-anchor="middle" class="f-node" font-size="16.5">Final Output</text>
+         <text x="1192" y="468" text-anchor="middle" class="f-sub" font-size="13.8">Stop Condition</text>
+    
+  </g>
+
+  
+  <g class="arch-edge" data-steps="1">
+    <path d="M 252 286 H 294 V 161 H 340" class="conn-blue"/>
+    <path d="M 252 286 H 294 V 161 H 340" class="flow-blue" marker-end="url(#arr-b-react)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="2,5">
+    <path d="M 644 161 H 756" class="conn-purp"/>
+    <path d="M 644 161 H 756" class="flow-purp" marker-end="url(#arr-p-react)"/>
+  </g>
+  
+  <rect x="667.8" y="124" width="64.4" height="24" rx="6" fill="#FFFBEB"/>
+  <text x="700" y="141" text-anchor="middle" class="f-edge" font-size="14.5" fill="#334155">Decide</text>
+
+  
+  <g class="arch-edge" data-steps="3,6">
+    <path d="M 910 214 V 302 H 780 V 394" class="conn-blue"/>
+    <path d="M 910 214 V 302 H 780 V 394" class="flow-blue" marker-end="url(#arr-b-react)"/>
+  </g>
+  
+  <rect x="873.6" y="290" width="72.80000000000001" height="24" rx="6" fill="#FFFBEB"/>
+  <text x="910" y="307" text-anchor="middle" class="f-edge" font-size="14.5" fill="#334155">Execute</text>
+
+  
+  <g class="arch-edge" data-steps="4">
+    <path d="M 552 451 H 494 V 218" class="conn-amb"/>
+    <path d="M 552 451 H 494 V 218" class="flow-amb" marker-end="url(#arr-a-react)"/>
+  </g>
+  
+  <rect x="428.2" y="320" width="131.60000000000002" height="24" rx="6" fill="#FFFBEB"/>
+  <text x="494" y="337" text-anchor="middle" class="f-edge" font-size="14.5" fill="#334155">Next Iteration</text>
+
+  
+  <g class="arch-edge" data-steps="7">
+    <path d="M 868 451 H 1074" class="conn-teal"/>
+    <path d="M 868 451 H 1074" class="flow-teal" marker-end="url(#arr-t-react)"/>
+  </g>
+  
+  <rect x="930.4" y="416" width="81.2" height="24" rx="6" fill="#FFFBEB"/>
+  <text x="971" y="433" text-anchor="middle" class="f-edge" font-size="14.5" fill="#334155">Goal Met</text>
+</svg>
