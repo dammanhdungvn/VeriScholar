@@ -347,11 +347,15 @@ class WritingWorkspaceManager:
             except ValueError:
                 continue
 
-            # Skip internal temporary files or sensitive directories
+            # Skip internal temporary files, compiler caches, or sensitive directories
             parts = PurePosixPath(rel_posix).parts
-            if any(part.startswith(".tmp_") or part == ".git" for part in parts):
-                continue
-            if any(part.startswith(".env") for part in parts):
+            if any(
+                part.startswith(".tmp_")
+                or part.startswith(".env")
+                or part
+                in {".git", ".cache", ".local", ".config", ".tectonic", "__pycache__", ".DS_Store"}
+                for part in parts
+            ):
                 continue
 
             is_dir = item.is_dir()
