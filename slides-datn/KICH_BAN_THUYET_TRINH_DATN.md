@@ -90,10 +90,10 @@ Và để tác nhân Agentic không hành động tùy tiện mà tuân theo m�
 *[Slide 11 — Hình 7: Ngăn xếp công nghệ VeriScholar]*  
 Đưa toàn bộ nền tảng lý thuyết trên vào hệ thống thực tế, em tổ chức **VeriScholar** thành bốn tầng công nghệ tinh gọn:
 
-- **Tầng 1 — Frontend:** xây dựng bằng **React 19 & TypeScript** (`UI Framework · Type-Safe SPA`), **PDF.js & KaTeX** cho kết xuất PDF Canvas & công thức toán, và **D3-Force & SSE** cho trực quan hóa đồ thị và streaming thời gian thực.
-- **Tầng 2 — Backend & AI Engine:** vận hành trên **Python & FastAPI** (`Backend Runtime · Async API`) theo Kiến trúc Lục giác; điều phối tác nhân bằng **LangGraph** (`Agent Orchestration · ReAct`) trên nền mô hình **OpenAI GPT-6** (mặc định `gpt-6-luna`).
-- **Tầng 3 — Data & Storage:** hợp nhất dữ liệu quan hệ, chỉ mục vector (**pgvector HNSW**) và Đồ thị Tri thức trong **PostgreSQL 16** chuẩn ACID kết hợp **Redis** cho In-Memory Caching và Session Store.
-- **Tầng 4 — Infra & Ops:** biên dịch LaTeX cô lập trong **E2B MicroVM** (`Isolated Execution Sandbox`), giám sát luồng AI với **Langfuse** (`LLM Observability & Monitoring`), đóng gói **Docker** và triển khai trên **Azure**.
+- **Tầng 1 — Frontend:** xây dựng trên **React 19** (`SPA UI Framework`), **TypeScript** (`Static Type System`) và giao thức **SSE** (`Realtime AI Streaming`).
+- **Tầng 2 — Backend & AI Engine:** vận hành trên **Python 3.12** (`Backend Runtime`) và **FastAPI** (`Async REST API`) theo Kiến trúc Lục giác; điều phối tác nhân bằng **LangGraph** (`Agent Orchestration`) trên nền mô hình **OpenAI GPT-6** (`Foundation LLM`, mặc định `gpt-6-luna`).
+- **Tầng 3 — Data & Storage:** hợp nhất dữ liệu quan hệ và Đồ thị Tri thức trên **PostgreSQL 16** chuẩn ACID, kết hợp **pgvector (HNSW)** (`Vector Search Engine`) và **Redis** (`In-Memory Cache`).
+- **Tầng 4 — Infra & Ops:** biên dịch LaTeX cô lập trong **E2B Sandbox** (`Isolated MicroVM`), giám sát luồng AI bằng **Langfuse** (`LLM Monitoring`), đóng gói bằng **Docker** (`Containerization`) và triển khai trên **Azure** (`Cloud Infrastructure`).
 
 ---
 

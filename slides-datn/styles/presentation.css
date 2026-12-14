@@ -665,6 +665,11 @@ body {
   gap: 16px;
 }
 
+.stack-chips.cols-4 {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+
 .tech-chip {
   background: #FFFFFF;
   border: 1.5px solid #E2E8F0;
