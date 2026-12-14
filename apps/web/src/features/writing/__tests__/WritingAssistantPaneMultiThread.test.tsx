@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { WritingAssistantPane } from "../components/WritingAssistantPane";
+import {
+  WritingAssistantPane,
+  WRITING_STARTER_PROMPTS,
+} from "../components/WritingAssistantPane";
 import { draftsApi } from "../api/draftsApi";
 import { feedbackApi } from "@/features/feedback/api/feedbackApi";
 import { useWritingStore } from "../stores/useWritingStore";
@@ -666,5 +669,85 @@ describe("WritingAssistantPaneMultiThread", () => {
     render(<WritingAssistantPane threadId="writing-fu-hydrated" />);
     const hydratedChip = await screen.findByTestId("followup-chip-0");
     expect(hydratedChip).toHaveTextContent("Polish abstract transitions");
+  });
+
+  it("16. WRITING_STARTER_PROMPTS render 4 English labels with Vietnamese prompts and 1-click auto-send guarded against double-click", async () => {
+    expect(WRITING_STARTER_PROMPTS.map((p) => p.label)).toEqual([
+      "Literature Review",
+      "Formalize Equations",
+      "Citation Consistency",
+      "Compile & Fix LaTeX",
+    ]);
+    for (const item of WRITING_STARTER_PROMPTS) {
+      expect(item.prompt).toMatch(/tiếng Việt/i);
+      expect(item.prompt).toMatch(/My Library|\\cite|LaTeX/);
+      expect(item.prompt).not.toMatch(/demo/i);
+    }
+
+    let resolveStream!: () => void;
+    vi.mocked(draftsApi.streamCoauthorChat).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveStream = resolve;
+        })
+    );
+
+    render(<WritingAssistantPane />);
+
+    expect(await screen.findByText("Compile & Fix LaTeX")).toBeInTheDocument();
+    const firstChip = screen.getByText("Literature Review");
+    fireEvent.click(firstChip);
+    fireEvent.click(firstChip);
+
+    await waitFor(() => {
+      expect(draftsApi.streamCoauthorChat).toHaveBeenCalledTimes(1);
+      expect(draftsApi.streamCoauthorChat).toHaveBeenCalledWith(
+        "draft-multi-123",
+        WRITING_STARTER_PROMPTS[0].prompt,
+        expect.objectContaining({
+          thread_id: null,
+          create_new_thread: true,
+        })
+      );
+    });
+    resolveStream();
+  });
+
+  it("17. WRITING_STARTER_PROMPTS[0] writes Related Work in manuscript language to avoid dropped PDF glyphs while explaining My Library sources in Vietnamese", () => {
+    const litPrompt = WRITING_STARTER_PROMPTS[0].prompt;
+    expect(litPrompt).toMatch(/ngôn ngữ của bản thảo/i);
+    expect(litPrompt).not.toMatch(/viết mục Related Work[^.]*bằng tiếng Việt vào bản thảo/i);
+    expect(litPrompt).toMatch(/giải thích.*tiếng Việt|bằng tiếng Việt/i);
+    expect(litPrompt).toMatch(/My Library/);
+  });
+
+  it("18. rapid double-click on starter chip during dirty-buffer auto-save triggers streamCoauthorChat only once", async () => {
+    let resolveAutoSave!: (val: unknown) => void;
+    vi.mocked(draftsApi.updateDraft).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveAutoSave = resolve;
+        }) as never
+    );
+    vi.mocked(draftsApi.streamCoauthorChat).mockResolvedValue(undefined);
+
+    useWritingStore.setState({
+      isDirty: true,
+      dirtyFiles: { "main.tex": true },
+      editorContent: "\\documentclass{article}\\begin{document}Dirty edit\\end{document}",
+    });
+
+    render(<WritingAssistantPane />);
+
+    const chip = await screen.findByText("Literature Review");
+    fireEvent.click(chip);
+    fireEvent.click(chip);
+
+    expect(draftsApi.updateDraft).toHaveBeenCalledTimes(1);
+    resolveAutoSave({ id: "draft-multi-123", version: 2 });
+
+    await waitFor(() => {
+      expect(draftsApi.streamCoauthorChat).toHaveBeenCalledTimes(1);
+    });
   });
 });

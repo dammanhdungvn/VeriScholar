@@ -3,7 +3,10 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
-import { GraphAssistantPane } from "../components/GraphAssistantPane";
+import {
+  GraphAssistantPane,
+  GRAPH_ASSISTANT_PROMPTS,
+} from "../components/GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { feedbackApi } from "@/features/feedback/api/feedbackApi";
 import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
@@ -176,18 +179,21 @@ describe("GraphAssistantMultiThread", () => {
       />
     );
 
-    // Click quick chip
+    // Single-click quick chip immediately sends without requiring a second click on Send
     fireEvent.click(screen.getByText("Attention Evolution"));
 
-    // Send prompt
-    const sendBtn = screen.getByRole("button", { name: /Gửi yêu cầu|Send prompt/i });
-    fireEvent.click(sendBtn);
-
     await waitFor(() => {
+      expect(libraryApi.streamGraphChat).toHaveBeenCalledTimes(1);
       expect(libraryApi.streamGraphChat).toHaveBeenCalledWith(
         expect.objectContaining({
           thread_id: null,
           message: expect.stringContaining("Bahdanau Attention"),
+        }),
+        expect.anything()
+      );
+      expect(libraryApi.streamGraphChat).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining("Attention Is All You Need"),
         }),
         expect.anything()
       );
@@ -635,5 +641,39 @@ describe("GraphAssistantMultiThread", () => {
 
     const hydratedChip = await screen.findByTestId("followup-chip-0");
     expect(hydratedChip).toHaveTextContent("Explore 2-hop neighborhood");
+  });
+
+  it("15. GRAPH_ASSISTANT_PROMPTS keep English labels with Vietnamese prompts and guard rapid double-click while streaming", async () => {
+    expect(GRAPH_ASSISTANT_PROMPTS.map((p) => p.label)).toEqual([
+      "Attention Evolution",
+      "Research Gaps",
+      "Compare Methods",
+      "ArXiv Discovery",
+    ]);
+    for (const item of GRAPH_ASSISTANT_PROMPTS) {
+      expect(item.prompt).toMatch(/tiếng Việt/i);
+      expect(item.prompt).not.toMatch(/demo/i);
+    }
+
+    let resolveStream!: () => void;
+    const streamSpy = vi
+      .spyOn(libraryApi, "streamGraphChat")
+      .mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveStream = resolve;
+          })
+      );
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const chip = await screen.findByTestId("empty-hint-chip-0");
+    fireEvent.click(chip);
+    fireEvent.click(chip);
+
+    await waitFor(() => {
+      expect(streamSpy).toHaveBeenCalledTimes(1);
+    });
+    resolveStream();
   });
 });

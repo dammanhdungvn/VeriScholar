@@ -311,3 +311,14 @@ async def test_draft_service_integration():
         reasoning_effort="low",
     )
     assert agent.model == "gpt-4o"
+
+
+def test_system_prompt_enforces_my_library_transparency_and_user_language() -> None:
+    """Rule 6 must enforce My Library transparency, verified metrics, and user-language output."""
+    from api.agents.latex_coauthor_agent import DEFAULT_LATEX_COAUTHOR_SYSTEM
+
+    assert "query_library_evidence" in DEFAULT_LATEX_COAUTHOR_SYSTEM
+    assert "search_arxiv_live" in DEFAULT_LATEX_COAUTHOR_SYSTEM
+    assert "user's language" in DEFAULT_LATEX_COAUTHOR_SYSTEM
+    assert "explicitly name each My Library paper" in DEFAULT_LATEX_COAUTHOR_SYSTEM
+    assert "verified metrics/claims" in DEFAULT_LATEX_COAUTHOR_SYSTEM

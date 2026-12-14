@@ -105,6 +105,29 @@ import { mapSessionTurnsToChatMessages } from "../hooks/useStreamingChat";
 import type { DocumentListItem } from "@/types/document";
 import { cn } from "@/lib/utils";
 
+export const READING_STARTER_PROMPTS: ReadonlyArray<{ label: string; prompt: string }> = [
+  {
+    label: "Summarize Paper",
+    prompt:
+      "Tóm tắt súc tích bài báo này bằng tiếng Việt gồm mục tiêu, phương pháp cốt lõi và kết quả thực nghiệm chính, kèm trích dẫn vị trí gốc trong bài.",
+  },
+  {
+    label: "Key Contributions",
+    prompt:
+      "Phân tích các đóng góp cốt lõi và điểm đột phá của bài báo này bằng tiếng Việt, đối chiếu số liệu thực nghiệm và gắn trích dẫn chính xác.",
+  },
+  {
+    label: "Methodology & Formulas",
+    prompt:
+      "Giải phẫu chi tiết kiến trúc mô hình và các công thức toán học trọng tâm của bài báo bằng tiếng Việt, kèm trích dẫn trực tiếp tới từng phần trong PDF.",
+  },
+  {
+    label: "Limitations & Gaps",
+    prompt:
+      "Chỉ ra các hạn chế chính, thách thức kỹ thuật và hướng nghiên cứu mở của bài báo này bằng tiếng Việt, có trích dẫn căn cứ từ nội dung bài.",
+  },
+];
+
 interface DashboardWorkspaceProps {
   messages: ChatMessage[];
   inputText: string;
@@ -1102,6 +1125,7 @@ export function DashboardWorkspace({
   const [isDraftNewThread, setIsDraftNewThread] = useState(false);
   const isDraftNewThreadRef = useRef(false);
   const creatingThreadPromiseRef = useRef<Promise<string | null> | null>(null);
+  const isWorkspaceSendingRef = useRef(false);
   const [readingThreads, setReadingThreads] = useState<SessionThreadItem[]>([]);
   const [threadMessages, setThreadMessages] = useState<ChatMessage[] | null>(null);
 
@@ -1240,7 +1264,9 @@ export function DashboardWorkspace({
       text?: string,
       options?: { quotes?: QueuedQuoteItem[]; images?: File[]; threadId?: string | null }
     ) => {
-      if (isGenerating) return;
+      if (isGenerating || isWorkspaceSendingRef.current) return;
+      isWorkspaceSendingRef.current = true;
+      try {
       let resolvedThreadId: string | null | undefined = options?.threadId ?? activeThreadId;
       const isInLazyDraft = isDraftNewThreadRef.current || isDraftNewThread;
 
@@ -1326,6 +1352,9 @@ export function DashboardWorkspace({
         queryClient.invalidateQueries({
           queryKey: ["sessions", effectiveSessionId, "threads"],
         });
+      }
+      } finally {
+        isWorkspaceSendingRef.current = false;
       }
     },
     [
@@ -2245,28 +2274,7 @@ export function DashboardWorkspace({
 
                   {/* Empty state hint chips grid */}
                   <div className="w-full pt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-left relative z-0 pointer-events-auto">
-                    {[
-                      {
-                        label: "Summarize Paper",
-                        prompt:
-                          "Provide a concise, comprehensive summary of this paper (objectives, core methodology, and key findings).",
-                      },
-                      {
-                        label: "Key Contributions",
-                        prompt:
-                          "What are the core contributions and novel insights of this research?",
-                      },
-                      {
-                        label: "Methodology & Architecture",
-                        prompt:
-                          "Explain the research methodology and model architecture proposed in this paper in detail.",
-                      },
-                      {
-                        label: "Limitations & Challenges",
-                        prompt:
-                          "What are the primary limitations and challenges of this study, and what future directions do the authors suggest?",
-                      },
-                    ].map((item, idx) => (
+                    {READING_STARTER_PROMPTS.map((item, idx) => (
                       <button
                         key={idx}
                         type="button"

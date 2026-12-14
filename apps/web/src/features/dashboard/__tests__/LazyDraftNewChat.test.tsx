@@ -2,7 +2,10 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { DashboardWorkspace } from "../components/DashboardWorkspace";
+import {
+  DashboardWorkspace,
+  READING_STARTER_PROMPTS,
+} from "../components/DashboardWorkspace";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
@@ -245,7 +248,7 @@ describe("Wave 4.5 Task 3: Zero-Spam Lazy Draft + New Chat", () => {
       expect(createThreadSpy).toHaveBeenCalledTimes(1);
       expect(createThreadSpy).toHaveBeenCalledWith("session-read-1");
       expect(onSendSpy).toHaveBeenCalledWith(
-        "Provide a concise, comprehensive summary of this paper (objectives, core methodology, and key findings).",
+        READING_STARTER_PROMPTS[0].prompt,
         expect.objectContaining({ threadId: "thread-lazy-created" })
       );
       expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-lazy-created");
@@ -438,5 +441,74 @@ describe("Wave 4.5 Task 3: Zero-Spam Lazy Draft + New Chat", () => {
 
     expect(createThreadSpy).not.toHaveBeenCalled();
     expect(onSendSpy).not.toHaveBeenCalled();
+  });
+
+  it("test_reading_starter_prompts_have_english_labels_and_vietnamese_grounded_prompts", () => {
+    expect(READING_STARTER_PROMPTS).toHaveLength(4);
+    expect(READING_STARTER_PROMPTS.map((p) => p.label)).toEqual([
+      "Summarize Paper",
+      "Key Contributions",
+      "Methodology & Formulas",
+      "Limitations & Gaps",
+    ]);
+    for (const item of READING_STARTER_PROMPTS) {
+      expect(item.prompt).toMatch(/tiếng Việt|tóm tắt|phân tích|trình bày/i);
+      expect(item.prompt).toMatch(/trích dẫn/i);
+      expect(item.prompt).not.toMatch(/demo/i);
+    }
+  });
+
+  it("test_rapid_double_click_during_lazy_thread_creation_sends_only_once", async () => {
+    let resolveCreateThread!: (val: unknown) => void;
+    const createThreadSpy = vi
+      .spyOn(sessionsApi, "createSessionThread")
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveCreateThread = resolve;
+          }) as never
+      );
+    vi.spyOn(sessionsApi, "listSessionThreads").mockResolvedValue([]);
+
+    const onSendSpy = vi.fn().mockResolvedValue(undefined);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/reading/session-read-1"]}>
+          <LocationDisplay />
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={onSendSpy}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-read-1"
+            initialAssistantOpen={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByTestId("reading-new-thread-btn"));
+    const firstChip = await screen.findByTestId("empty-hint-chip-0");
+    fireEvent.click(firstChip);
+    fireEvent.click(firstChip);
+
+    expect(createThreadSpy).toHaveBeenCalledTimes(1);
+    resolveCreateThread({
+      id: "thread-race-1",
+      session_id: "session-read-1",
+      title: "New Chat",
+      turn_count: 0,
+      created_at: "2026-12-14T15:00:00Z",
+      updated_at: "2026-12-14T15:00:00Z",
+    });
+
+    await waitFor(() => {
+      expect(onSendSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });

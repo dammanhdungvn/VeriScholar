@@ -106,19 +106,23 @@ function getToolDisplayInfo(name: string): string {
 export const GRAPH_ASSISTANT_PROMPTS: PromptHint[] = [
   {
     label: "Attention Evolution",
-    prompt: "Trace the lineage and evolution from Bahdanau Attention to modern Transformers.",
+    prompt:
+      "Truy vết tiến hóa từ Bahdanau Attention đến Attention Is All You Need và các kiến trúc tối ưu như FlashAttention, PagedAttention, GQA trong Knowledge Graph, trả lời bằng tiếng Việt và bật Spotlight các bài liên quan.",
   },
   {
     label: "Research Gaps",
-    prompt: "Identify open research gaps and unresolved bottlenecks across papers in this graph.",
+    prompt:
+      "Phân tích các khoảng trống nghiên cứu (research gaps) và điểm nghẽn chưa được giải quyết giữa các bài báo trong Knowledge Graph này bằng tiếng Việt, dẫn rõ từng bài báo nguồn.",
   },
   {
     label: "Compare Methods",
-    prompt: "Compare core algorithmic architectures and empirical performance tradeoffs.",
+    prompt:
+      "So sánh kiến trúc thuật toán và đánh đổi hiệu năng thực nghiệm giữa các phương pháp nổi bật trong đồ thị tri thức bằng tiếng Việt kèm nguồn trích dẫn.",
   },
   {
     label: "ArXiv Discovery",
-    prompt: "Find related recent papers on arXiv and suggest relevant additions to the graph.",
+    prompt:
+      "Tìm thêm các bài báo arXiv mới liên quan đến tối ưu Attention và Transformer chưa có trong thư viện để đề xuất mở rộng đồ thị, giải thích bằng tiếng Việt.",
   },
 ];
 
@@ -486,7 +490,7 @@ export function GraphAssistantPane({
     const prompt =
       (promptToSend || inputPrompt).trim() ||
       (images ? "Analyze this uploaded image or formula." : "");
-    if (!prompt || isStreaming) return;
+    if (!prompt || isStreaming || abortControllerRef.current) return;
 
     const userMessageId = `user-${Date.now()}`;
     const assistantMessageId = `asst-${Date.now()}`;
@@ -1139,7 +1143,10 @@ export function GraphAssistantPane({
           title: "Socratic Graph Assistant",
           subtitle: "Explore knowledge graph lineages, detect research gaps, and discover arXiv papers.",
           prompts: GRAPH_ASSISTANT_PROMPTS,
-          onSelectPrompt: (prompt) => setInputPrompt(prompt),
+          onSelectPrompt: (prompt) => {
+            if (isStreaming || abortControllerRef.current) return;
+            void handleSendPrompt(prompt);
+          },
           recentChats: threads.map((t) => ({
             id: t.id,
             title: t.title,
