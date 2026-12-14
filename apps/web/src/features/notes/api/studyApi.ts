@@ -177,6 +177,7 @@ export const studyApi = {
     }
 
     const url = resolveApiUrl(`/study/threads/${threadId}/messages:stream`);
+    let streamTerminatedCleanly = false;
 
     await fetchEventSource(url, {
       method: "POST",
@@ -227,12 +228,14 @@ export const studyApi = {
               callbacks.onTitle?.(parsed as StudyStreamTitleEvent);
               break;
             case "done":
+              streamTerminatedCleanly = true;
               callbacks.onDone?.(parsed as StudyStreamDoneEvent);
               break;
             case "follow_ups":
               callbacks.onFollowUps?.(parsed as StudyStreamFollowUpsEvent);
               break;
             case "error":
+              streamTerminatedCleanly = true;
               callbacks.onError?.(parsed as StudyStreamErrorEvent);
               break;
             default:
@@ -243,6 +246,11 @@ export const studyApi = {
         }
       },
       onerror(err) {
+        if (streamTerminatedCleanly || callbacks.signal?.aborted) {
+          const abortErr = new Error("Study SSE stream already terminated");
+          abortErr.name = "AbortError";
+          throw abortErr;
+        }
         callbacks.onError?.(err instanceof Error ? err : new Error(String(err)));
         throw err;
       },

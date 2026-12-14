@@ -1,5 +1,7 @@
 """API Endpoints for Academic Research Writing & Drafts (Module 2)."""
 
+import asyncio
+import contextlib
 import io
 import json
 import math
@@ -1031,26 +1033,41 @@ async def chat_stream(
         )
 
     async def sse_generator() -> AsyncIterator[str]:
+        ait = draft_service.stream_chat_assist(
+            user_id=current_user.id,
+            draft_id=id,
+            message=effective_prompt,
+            current_content=request.current_content,
+            current_bib_content=request.current_bib_content,
+            version=request.version,
+            user_email=current_user.email,
+            model=request.model,
+            reasoning_effort=request.reasoning_effort,
+            thread_id=request.thread_id,
+            thread=resolved_thread,
+            create_new_thread=request.create_new_thread,
+            active_skill=request.active_skill,
+            mentions=request.mentions,
+            attachment_ids=request.attachment_ids,
+            quotes=request.quotes,
+            **stream_extra_kwargs,
+        ).__aiter__()
+        next_task: asyncio.Task[Any] | None = None
         try:
-            async for ev in draft_service.stream_chat_assist(
-                user_id=current_user.id,
-                draft_id=id,
-                message=effective_prompt,
-                current_content=request.current_content,
-                current_bib_content=request.current_bib_content,
-                version=request.version,
-                user_email=current_user.email,
-                model=request.model,
-                reasoning_effort=request.reasoning_effort,
-                thread_id=request.thread_id,
-                thread=resolved_thread,
-                create_new_thread=request.create_new_thread,
-                active_skill=request.active_skill,
-                mentions=request.mentions,
-                attachment_ids=request.attachment_ids,
-                quotes=request.quotes,
-                **stream_extra_kwargs,
-            ):
+            while True:
+                if next_task is None:
+                    next_task = asyncio.create_task(ait.__anext__())
+                done, _ = await asyncio.wait({next_task}, timeout=15.0)
+                if not done:
+                    # Keep SSE alive through Nginx/Firefox during long reasoning or compile steps
+                    yield ": keepalive\n\n"
+                    continue
+                try:
+                    ev = next_task.result()
+                except StopAsyncIteration:
+                    next_task = None
+                    break
+                next_task = None
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
                 if not ev_data and "text" in ev:
@@ -1061,6 +1078,11 @@ async def chat_stream(
             logger.error("draft_chat_stream_error", draft_id=str(id), error=str(exc))
             err_data = {"error": str(exc)}
             yield f"event: error\ndata: {json.dumps(err_data, ensure_ascii=False, default=str)}\n\n"
+        finally:
+            if next_task is not None and not next_task.done():
+                next_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await next_task
 
     return StreamingResponse(
         sse_generator(),
