@@ -419,47 +419,63 @@ const svgGraph = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
 </svg>`;
 
 // ============================================================================
-// 5. AGENTIC RAG ARCHITECTURE (8 strict causal steps — STANDARD FLOWCHART DECISION DIAMOND!)
+// 5. AGENTIC RAG & REACT LOOP ARCHITECTURE (11 strict causal steps — merged parent-child view!)
 // ============================================================================
 const agH = makeHelpers("agentic");
-const svgAgentic = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="agentic" data-total-steps="8">
+const svgAgentic = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="agentic" data-total-steps="11">
   ${makeDefs("agentic")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 588, "#F3EEFF", "#A78BFA", "refresh", "Agentic RAG — Autonomous Planning, Tool Routing &amp; Evidence Verification", "", "ORCHESTRATES RAG TOOLS", "#6D28D9")}
+  ${zone(26, 16, 1268, 588, "#F3EEFF", "#A78BFA", "refresh", "Agentic RAG — Autonomous Planning, ReAct Loop &amp; Evidence Verification", "", "ORCHESTRATES RAG TOOLS", "#6D28D9")}
 
-  ${agH.node(48, 232, 182, 96, "#A78BFA", "user", "User Query", "Input Question", "", "1")}
-  ${agH.node(284, 232, 236, 96, "#7C3AED", "brain", "AI Agent", "Planner &amp; Tool Router", "+ ADDED", "2,5")}
+  ${agH.node(44, 232, 170, 96, "#A78BFA", "user", "User Query", "Input Question", "", "1")}
 
-  ${agH.flowEdge("M 230 280 H 280", "purp", false, "1")}
+  <!-- NESTED AI AGENT (REACT LOOP: Thought -> Action -> Observation) -->
+  <rect x="250" y="76" width="294" height="376" rx="14" fill="#FAF5FF" stroke="#8B5CF6" stroke-width="1.8"/>
+  <text x="268" y="106" class="f-zone" font-size="17" fill="#5B21B6">AI Agent (ReAct Loop)</text>
+  <rect x="464" y="65" width="70" height="21" rx="10.5" fill="#0F172A"/>
+  <text x="499" y="79.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
 
-  <rect x="576" y="76" width="318" height="376" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
-  <text x="598" y="106" class="f-zone" font-size="17" fill="#1E3A8A">Retrieval &amp; Execution Tools</text>
-  ${agH.node(596, 128, 278, 86, "#60A5FA", "search", "Advanced RAG", "Vector · BM25 · Reranker", "", "3")}
-  ${agH.node(596, 236, 278, 86, "#34D399", "graph", "GraphRAG", "Entity &amp; Global Lookup", "", "3")}
-  ${agH.node(596, 344, 278, 86, "#F59E0B", "wrench", "Execution Tools", "Web Fallback · Sandbox", "+ ADDED", "6")}
+  ${agH.node(286, 126, 242, 80, "#7C3AED", "brain", "1. Thought", "Plan &amp; Route Tool", "", "2,7")}
+  ${agH.node(286, 238, 242, 80, "#2563EB", "wrench", "2. Action", "Select &amp; Invoke Tool", "", "3,8")}
+  ${agH.node(286, 350, 242, 80, "#D97706", "eye", "3. Observation", "Inspect Feedback", "", "6")}
 
-  ${agH.flowEdge("M 520 258 H 550 V 171 H 592", "blue", false, "2")}
-  ${agH.flowEdge("M 520 280 H 592", "teal", false, "2")}
-  ${agH.flowEdge("M 520 302 H 550 V 387 H 592", "amb", false, "5")}
+  <!-- User Query -> 1. Thought -->
+  ${agH.flowEdge("M 214 280 H 234 V 158 H 282", "purp", false, "1")}
+  <!-- 1. Thought -> 2. Action -->
+  ${agH.flowEdge("M 407 206 V 234", "purp", false, "2,7")}
+  <!-- 3. Observation -> 1. Thought (internal ReAct iteration) -->
+  ${agH.flowEdge("M 286 390 H 266 V 182 H 282", "amb", false, "6")}
+
+  <!-- RETRIEVAL & EXECUTION TOOLS -->
+  <rect x="584" y="76" width="306" height="376" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
+  <text x="604" y="106" class="f-zone" font-size="17" fill="#1E3A8A">Retrieval &amp; Execution Tools</text>
+  ${agH.node(600, 128, 274, 86, "#60A5FA", "search", "Advanced RAG", "Vector · BM25 · Reranker", "", "4")}
+  ${agH.node(600, 236, 274, 86, "#34D399", "graph", "GraphRAG", "Entity &amp; Global Lookup", "", "4")}
+  ${agH.node(600, 344, 274, 86, "#F59E0B", "wrench", "Execution Tools", "Web Fallback · Sandbox", "+ ADDED", "9")}
+
+  <!-- 2. Action -> 3 Tools -->
+  ${agH.flowEdge("M 528 260 H 562 V 171 H 596", "blue", false, "3")}
+  ${agH.flowEdge("M 528 279 H 596", "teal", false, "3")}
+  ${agH.flowEdge("M 528 298 H 562 V 387 H 596", "amb", false, "8")}
 
   <!-- STANDARD FLOWCHART DECISION DIAMOND -->
-  ${agH.diamond(1098, 280, 128, 76, "#D97706", "Evidence Evaluator", "Sufficient?", "4,7", "+ ADDED")}
+  ${agH.diamond(1100, 280, 126, 76, "#D97706", "Evidence Evaluator", "Sufficient?", "5,10", "+ ADDED")}
 
-  ${agH.node(978, 434, 240, 92, "#34D399", "check", "Final Answer", "Grounded Response", "", "8")}
+  ${agH.node(980, 434, 240, 92, "#34D399", "check", "Final Answer", "Grounded Response", "", "11")}
 
   <!-- Tools -> Decision Diamond -->
-  ${agH.flowEdge("M 874 171 H 928 V 262 H 968", "blue", false, "3")}
-  ${agH.flowEdge("M 874 280 H 966", "teal", false, "3")}
-  ${agH.flowEdge("M 874 387 H 928 V 298 H 968", "amb", false, "6")}
+  ${agH.flowEdge("M 874 171 H 930 V 262 H 970", "blue", false, "4")}
+  ${agH.flowEdge("M 874 279 H 970", "teal", false, "4")}
+  ${agH.flowEdge("M 874 387 H 930 V 298 H 970", "amb", false, "9")}
 
   <!-- YES -> Final Answer -->
-  ${agH.flowEdge("M 1098 356 V 430", "teal", false, "7")}
-  ${agH.edgeLabel(1148, 392, "YES", "#ECFDF5", "#047857")}
+  ${agH.flowEdge("M 1100 356 V 430", "teal", false, "10")}
+  ${agH.edgeLabel(1150, 392, "YES", "#ECFDF5", "#047857")}
 
-  <!-- NO -> Feedback Loop back to AI Agent -->
-  ${agH.flowEdge("M 1226 280 H 1264 Q 1272 280 1272 288 V 554 Q 1272 564 1262 564 H 412 Q 402 564 402 554 V 332", "amb", false, "4")}
-  ${agH.edgeLabel(780, 564, "NO · Refine plan &amp; select another tool", "#FFFBEB", "#B45309")}
+  <!-- NO -> Feedback Loop back into 3. Observation -->
+  ${agH.flowEdge("M 1226 280 H 1264 Q 1272 280 1272 288 V 554 Q 1272 564 1262 564 H 417 Q 407 564 407 554 V 434", "amb", false, "5")}
+  ${agH.edgeLabel(800, 564, "NO · Refine plan &amp; select another tool", "#FFFBEB", "#B45309")}
 </svg>`;
 
 // ============================================================================

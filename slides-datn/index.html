@@ -45,7 +45,7 @@
           </div>
         </div>
 
-        <span class="slide-num-pill cover-num">1 / 17</span>
+        <span class="slide-num-pill cover-num">1 / 15</span>
       </section>
 
       <!-- SLIDE 2 / 16: NỘI DUNG TRÌNH BÀY -->
@@ -88,7 +88,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">2 / 17</span>
+          <span class="slide-num-pill">2 / 15</span>
         </footer>
       </section>
 
@@ -168,7 +168,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">3 / 17</span>
+          <span class="slide-num-pill">3 / 15</span>
         </footer>
       </section>
 
@@ -239,49 +239,12 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">4 / 17</span>
+          <span class="slide-num-pill">4 / 15</span>
         </footer>
       </section>
 
-      <!-- SLIDE 5 / 16: 3. CƠ SỞ LÝ THUYẾT — NAIVE RAG -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Thưa Hội đồng, toàn bộ hệ thống truy xuất AI của đồ án xuất phát từ kiến trúc nền tảng Naive RAG: truy xuất các đoạn tài liệu liên quan từ kho tri thức và đưa vào làm ngữ cảnh để LLM sinh câu trả lời. Ở pha Indexing phía trên, văn bản được cắt thành Chunks rồi nhúng qua Embedding Model lưu vào Vector Store. Ở pha Query phía dưới, câu hỏi được đổi thành vector tìm Top-K đoạn tương đồng nhất đưa kèm vào Prompt. Naive RAG rất dễ triển khai làm hệ thống cơ sở, nhưng đánh đổi là chất lượng trả lời phụ thuộc hoàn toàn vào độ chính xác của bước truy xuất.">
-        <header class="slide-topbar">
-          <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
-          <div class="topbar-center">
-            <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">Kiến trúc Naive RAG</h2>
-          </div>
-          <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
-        </header>
-
-        <div class="slide-body">
-          <p class="arch-desc">Truy xuất các đoạn văn bản liên quan từ kho tài liệu và đưa vào làm ngữ cảnh để LLM sinh câu trả lời.</p>
-          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
-            <span class="evo-step active">01 Naive RAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">02 Advanced RAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">03 CRAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">04 GraphRAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">05 Agentic RAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
-            <span class="evo-step">07 VeriScholar</span>
-          </div>
-          <div class="figure-box">
-            <div class="arch-svg-host" data-arch-host="naive"></div>
-            <p class="fig-caption">Hình 1: Kiến trúc Naive RAG</p>
-          </div>
-          <div class="tradeoff-bar">
-            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Hỏi đáp tài liệu cơ bản, trợ lý tra cứu tri thức nội bộ và làm kiến trúc nền tảng (Baseline).</span></div>
-            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Dễ triển khai, nhưng chất lượng trả lời phụ thuộc hoàn toàn vào độ chính xác của bước truy xuất.</span></div>
-          </div>
-        </div>
-
-        <footer class="slide-footer">
-          <span class="slide-num-pill">5 / 17</span>
-        </footer>
-      </section>
-
-      <!-- SLIDE 6 / 17: 3. CƠ SỞ LÝ THUYẾT — ADVANCED RAG -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Để khắc phục hạn chế bỏ sót thuật ngữ chuyên ngành của tìm kiếm vector đơn thuần, Advanced RAG kết hợp song song hai nhánh Semantic Search (Vector) và Keyword Search (BM25), sau đó hợp nhất thứ hạng bằng RRF (k=60) và sắp xếp lại thứ hạng bằng Cross-Encoder Reranker. Kiến trúc này rất phù hợp cho tài liệu kỹ thuật và bài báo khoa học giàu công thức, cải thiện mạnh độ chính xác và độ bao phủ truy xuất nhưng đánh đổi bằng độ phức tạp xử lý và chi phí tính toán cao hơn.">
+      <!-- SLIDE 5 / 15: 3. CƠ SỞ LÝ THUYẾT — ADVANCED RAG (KẾ THỪA NAIVE RAG) -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="Thưa Hội đồng, thay vì dừng ở Naive RAG chỉ tìm kiếm ngữ nghĩa theo Vector Store (dễ bỏ sót công thức và thuật ngữ khoa học), Advanced RAG kế thừa khung truy xuất nền tảng đó và bổ sung 4 khối + ADDED: chạy song song nhánh từ khóa BM25 trên Inverted Index, hợp nhất thứ hạng bằng RRF (k=60) và sắp xếp lại thứ hạng qua Cross-Encoder Reranker. Kiến trúc này rất phù hợp cho bài báo khoa học giàu công thức, nâng cao mạnh độ chính xác và độ bao phủ truy xuất nhưng tăng độ phức tạp xử lý và chi phí tính toán.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
@@ -292,19 +255,17 @@
         </header>
 
         <div class="slide-body">
-          <p class="arch-desc">Kết hợp song song tìm kiếm ngữ nghĩa và từ khóa cùng bước sắp xếp lại thứ hạng để truy xuất chính xác cả ý nghĩa lẫn thuật ngữ.</p>
+          <p class="arch-desc">Kế thừa khung Naive RAG và kết hợp song song tìm kiếm ngữ nghĩa, từ khóa cùng bước sắp xếp lại thứ hạng.</p>
           <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
-            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step active">02 Advanced RAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">03 CRAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">04 GraphRAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">05 Agentic RAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
-            <span class="evo-step">07 VeriScholar</span>
+            <span class="evo-step active">01 Advanced RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">02 CRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">03 GraphRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">04 Agentic &amp; ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">05 VeriScholar</span>
           </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="advanced"></div>
-            <p class="fig-caption">Hình 2: Kiến trúc Advanced RAG (Hybrid Search &amp; Reranking)</p>
+            <p class="fig-caption">Hình 1: Kiến trúc Advanced RAG (Kế thừa Naive RAG — Hybrid Search &amp; Reranking)</p>
           </div>
           <div class="tradeoff-bar">
             <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tài liệu kỹ thuật và bài báo khoa học nơi cả ngữ nghĩa lẫn công thức, thuật ngữ đều quan trọng.</span></div>
@@ -313,11 +274,11 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">6 / 17</span>
+          <span class="slide-num-pill">5 / 15</span>
         </footer>
       </section>
 
-      <!-- SLIDE 7 / 16: 3. CƠ SỞ LÝ THUYẾT — CORRECTIVE RAG (CRAG) -->
+      <!-- SLIDE 6 / 15: 3. CƠ SỞ LÝ THUYẾT — CORRECTIVE RAG (CRAG) -->
       <section class="slide" data-kind="content" data-section="2" data-notes="Corrective RAG (CRAG) bổ sung cổng Retrieval Evaluator để chấm điểm độ liên quan của tài liệu truy xuất được và tự hiệu chỉnh ngữ cảnh yếu hoặc sai lệch theo 3 nhánh Correct, Ambiguous và Incorrect trước khi đưa vào LLM. CRAG rất hiệu quả với kho tri thức chưa đầy đủ hoặc dễ nhiễu, giúp giảm mạnh ảo giác nhưng đánh đổi bằng chi phí đánh giá và độ trễ khi phải tìm kiếm bổ sung bên ngoài.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
@@ -331,17 +292,15 @@
         <div class="slide-body">
           <p class="arch-desc">Đánh giá độ liên quan của thông tin truy xuất được và hiệu chỉnh ngữ cảnh yếu hoặc sai lệch trước khi sinh câu trả lời.</p>
           <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
-            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step active">03 CRAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">04 GraphRAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">05 Agentic RAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
-            <span class="evo-step">07 VeriScholar</span>
+            <span class="evo-step done">01 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active">02 CRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">03 GraphRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">04 Agentic &amp; ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">05 VeriScholar</span>
           </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="crag"></div>
-            <p class="fig-caption">Hình 3: Kiến trúc Corrective RAG (CRAG)</p>
+            <p class="fig-caption">Hình 2: Kiến trúc Corrective RAG (CRAG)</p>
           </div>
           <div class="tradeoff-bar">
             <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Kho tri thức có chất lượng truy xuất không đồng đều hoặc dữ liệu cục bộ chưa đầy đủ.</span></div>
@@ -350,12 +309,12 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">7 / 17</span>
+          <span class="slide-num-pill">6 / 15</span>
         </footer>
       </section>
 
-      <!-- SLIDE 8 / 16: 3. CƠ SỞ LÝ THUYẾT — GRAPHRAG -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="GraphRAG truy xuất thông tin thông qua các thực thể và mối quan hệ liên kết trong một Knowledge Graph, kết hợp phân cụm cộng đồng Louvain và tóm tắt theo cụm để giải quyết các câu hỏi tổng hợp xuyên nhiều bài báo. Kiến trúc này rất phù hợp cho tập dữ liệu giàu quan hệ và tri thức đan xen, nhưng đánh đổi là chi phí lập chỉ mục và độ phức tạp khi xây dựng, duy trì đồ thị tri thức.">
+      <!-- SLIDE 7 / 15: 3. CƠ SỞ LÝ THUYẾT — GRAPHRAG -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="GraphRAG truy xuất thông tin thông qua các thực thể và mối quan hệ liên kết trong một Knowledge Graph, kết hợp phân cụm cộng đồng và tóm tắt theo cụm để giải quyết các câu hỏi tổng hợp xuyên nhiều bài báo. Kiến trúc này rất phù hợp cho tập dữ liệu giàu quan hệ và tri thức đan xen, nhưng đánh đổi là chi phí lập chỉ mục và độ phức tạp khi xây dựng, duy trì đồ thị tri thức.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
@@ -368,17 +327,15 @@
         <div class="slide-body">
           <p class="arch-desc">Truy xuất thông tin thông qua mạng lưới thực thể và mối quan hệ liên kết trong một đồ thị tri thức (Knowledge Graph).</p>
           <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
-            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">03 CRAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step active">04 GraphRAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">05 Agentic RAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
-            <span class="evo-step">07 VeriScholar</span>
+            <span class="evo-step done">01 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">02 CRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active">03 GraphRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">04 Agentic &amp; ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">05 VeriScholar</span>
           </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="graph"></div>
-            <p class="fig-caption">Hình 4: Kiến trúc GraphRAG</p>
+            <p class="fig-caption">Hình 3: Kiến trúc GraphRAG</p>
           </div>
           <div class="tradeoff-bar">
             <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tập dữ liệu giàu mối quan hệ, tri thức đan xen nhiều tài liệu và nhu cầu tổng hợp phức tạp.</span></div>
@@ -387,86 +344,47 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">8 / 17</span>
+          <span class="slide-num-pill">7 / 15</span>
         </footer>
       </section>
 
-      <!-- SLIDE 9 / 16: 3. CƠ SỞ LÝ THUYẾT — AGENTIC RAG -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Agentic RAG sử dụng tác nhân AI tự lập kế hoạch truy xuất, chủ động lựa chọn công cụ phù hợp (Advanced RAG, GraphRAG, Execution Tools) và thẩm định bằng chứng trước khi trả lời. Đây là giải pháp tối ưu cho các tác vụ nghiên cứu phức tạp cần phối hợp nhiều nguồn thông tin, mang lại tính linh hoạt vượt trội nhưng đánh đổi bằng độ trễ, chi phí suy luận và độ phức tạp điều phối cao hơn.">
+      <!-- SLIDE 8 / 15: 3. CƠ SỞ LÝ THUYẾT — AGENTIC RAG & VÒNG LẶP REACT -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="Agentic RAG sử dụng AI Agent vận hành theo vòng lặp suy luận ReAct bên trong (1. Thought lập kế hoạch -> 2. Action gọi công cụ -> 3. Observation đọc phản hồi) để chủ động điều phối giữa Advanced RAG, GraphRAG và Execution Tools. Mọi kết quả đều qua cổng Evidence Evaluator: nếu thiếu bằng chứng hoặc biên dịch lỗi sẽ quay lại Observation để lặp tiếp kế hoạch cho đến khi đạt mục tiêu. Kiến trúc này mang lại tính linh hoạt và khả năng tự phục hồi vượt trội nhưng cần giới hạn số vòng lặp để kiểm soát độ trễ và chi phí.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">Kiến trúc Agentic RAG</h2>
+            <h2 class="slide-title">Kiến trúc Agentic RAG &amp; Vòng lặp ReAct</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <p class="arch-desc">Sử dụng tác nhân AI tự lập kế hoạch truy xuất, lựa chọn công cụ và thu thập thêm bằng chứng khi cần thiết.</p>
+          <p class="arch-desc">Tác nhân AI suy luận theo vòng lặp ReAct (Thought → Action → Observation) để chọn công cụ và tự kiểm chứng bằng chứng.</p>
           <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
-            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">03 CRAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">04 GraphRAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step active">05 Agentic RAG</span><span class="evo-arrow">→</span>
-            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
-            <span class="evo-step">07 VeriScholar</span>
+            <span class="evo-step done">01 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">02 CRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">03 GraphRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active">04 Agentic &amp; ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">05 VeriScholar</span>
           </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="agentic"></div>
-            <p class="fig-caption">Hình 5: Kiến trúc Agentic RAG</p>
+            <p class="fig-caption">Hình 4: Kiến trúc Agentic RAG tích hợp vòng lặp suy luận ReAct</p>
           </div>
           <div class="tradeoff-bar">
-            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Các tác vụ nghiên cứu phức tạp và ứng dụng cần phối hợp nhiều nguồn dữ liệu, công cụ khác nhau.</span></div>
-            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Linh hoạt vượt trội, nhưng có thể làm tăng độ trễ, chi phí suy luận và độ phức tạp điều phối.</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tác vụ nghiên cứu đa bước cần phối hợp nhiều công cụ, tự kiểm chứng kết quả và tự phục hồi khi gặp lỗi.</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Linh hoạt và minh bạch vượt trội, nhưng tăng độ trễ và cần giới hạn số vòng lặp để kiểm soát chi phí.</span></div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">9 / 17</span>
+          <span class="slide-num-pill">8 / 15</span>
         </footer>
       </section>
 
-      <!-- SLIDE 10 / 16: 3. CƠ SỞ LÝ THUYẾT — REACT PATTERN -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="ReAct Pattern kết hợp suy luận tường minh (Thought) và thực thi công cụ (Action) cùng bước quan sát kết quả thực tế (Observation) trong một vòng lặp phản hồi liên tục. Mẫu thiết kế này giúp AI Agent tự kiểm chứng kết quả và tự phục hồi khi gặp lỗi biên dịch LaTeX, nâng cao tính minh bạch nhưng đòi hỏi giới hạn số vòng lặp tối đa để kiểm soát chi phí và thời gian xử lý.">
-        <header class="slide-topbar">
-          <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
-          <div class="topbar-center">
-            <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">Quy trình suy luận ReAct</h2>
-          </div>
-          <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
-        </header>
-
-        <div class="slide-body">
-          <p class="arch-desc">Kết hợp suy luận tường minh (Reasoning) và thực thi công cụ (Acting) trong một vòng lặp phản hồi liên tục.</p>
-          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
-            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">03 CRAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">04 GraphRAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">05 Agentic RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step active">06 ReAct</span><span class="evo-arrow">→</span>
-            <span class="evo-step">07 VeriScholar</span>
-          </div>
-          <div class="figure-box">
-            <div class="arch-svg-host" data-arch-host="react"></div>
-            <p class="fig-caption">Hình 6: Quy trình suy luận ReAct</p>
-          </div>
-          <div class="tradeoff-bar">
-            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tác vụ đòi hỏi AI tự kiểm chứng kết quả thực tế, gọi công cụ đa bước và tự phục hồi khi gặp lỗi.</span></div>
-            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Tăng tính minh bạch và độ chính xác khi gọi công cụ, nhưng cần giới hạn số vòng lặp để kiểm soát chi phí.</span></div>
-          </div>
-        </div>
-
-        <footer class="slide-footer">
-          <span class="slide-num-pill">10 / 17</span>
-        </footer>
-      </section>
-
-      <!-- SLIDE 11 / 17: 3. CƠ SỞ LÝ THUYẾT — KIẾN TRÚC AI TỔNG THỂ VERISCHOLAR -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Thưa Hội đồng, slide này tổng hợp trực tiếp toàn bộ 6 nền tảng kiến trúc lý thuyết vừa trình bày vào thành kiến trúc AI tổng thể hai pha của VeriScholar, trước khi chuyển sang phần công nghệ triển khai cụ thể ở slide tiếp theo: Ở Indexing Phase, các tài liệu nguồn (Source Documents) được tách bố cục 2 cột kèm tọa độ 2D Bbox, chia đoạn rồi lập đồng thời chỉ mục Vector, BM25 và Knowledge Graph vào một Knowledge Store thống nhất. Sang Query Phase, mọi User Query đi qua tác nhân suy luận ReAct để định tuyến giữa Advanced RAG, GraphRAG và Execution Tools. Kết quả luôn đi qua cổng kiểm định CRAG Evaluator: nếu đủ bằng chứng sẽ trả về Final Answer gắn tọa độ 2D Bbox, nếu thiếu hoặc có lỗi sẽ tự quay lại vòng ReAct để tìm bổ sung hoặc tự sửa lỗi.">
+      <!-- SLIDE 9 / 15: 3. CƠ SỞ LÝ THUYẾT — KIẾN TRÚC AI TỔNG THỂ VERISCHOLAR -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="Thưa Hội đồng, slide này tổng hợp trực tiếp toàn bộ các nền tảng lý thuyết vừa trình bày vào thành kiến trúc AI tổng thể hai pha của VeriScholar, trước khi chuyển sang phần công nghệ triển khai cụ thể ở slide tiếp theo: Ở Indexing Phase, các tài liệu nguồn (Source Documents) được tách bố cục 2 cột kèm tọa độ 2D Bbox, chia đoạn rồi lập đồng thời chỉ mục Vector, BM25 và Knowledge Graph vào một Knowledge Store thống nhất. Sang Query Phase, mọi User Query đi qua tác nhân suy luận ReAct để định tuyến giữa Advanced RAG, GraphRAG và Execution Tools. Kết quả luôn đi qua cổng kiểm định CRAG Evaluator: nếu đủ bằng chứng sẽ trả về Final Answer gắn tọa độ 2D Bbox, nếu thiếu hoặc có lỗi sẽ tự quay lại vòng ReAct để tìm bổ sung hoặc tự sửa lỗi.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
@@ -479,17 +397,15 @@
         <div class="slide-body">
           <p class="arch-desc">Kết hợp đồng bộ Advanced RAG, CRAG, GraphRAG và ReAct trên một kho tri thức thống nhất có kiểm chứng trích dẫn.</p>
           <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
-            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">03 CRAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">04 GraphRAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">05 Agentic RAG</span><span class="evo-arrow done">→</span>
-            <span class="evo-step done">06 ReAct</span><span class="evo-arrow done">→</span>
-            <span class="evo-step active synth">07 VeriScholar</span>
+            <span class="evo-step done">01 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">02 CRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">03 GraphRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">04 Agentic &amp; ReAct</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active synth">05 VeriScholar</span>
           </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="verischolar"></div>
-            <p class="fig-caption">Hình 7: Kiến trúc AI tổng thể hai pha của nền tảng VeriScholar</p>
+            <p class="fig-caption">Hình 5: Kiến trúc AI tổng thể hai pha của nền tảng VeriScholar</p>
           </div>
           <div class="tradeoff-bar">
             <div class="tradeoff-col"><span class="tradeoff-kicker use">Indexing Phase:</span><span>Phân tách bài báo 2 cột bảo toàn tọa độ 2D Bbox; xây dựng đồng thời chỉ mục Hybrid và Knowledge Graph.</span></div>
@@ -498,7 +414,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">11 / 17</span>
+          <span class="slide-num-pill">9 / 15</span>
         </footer>
       </section>
 
@@ -654,12 +570,12 @@
                 </div>
               </div>
             </div>
-            <p class="fig-caption">Hình 8: Kiến trúc công nghệ 4 tầng triển khai nền tảng VeriScholar</p>
+            <p class="fig-caption">Hình 6: Kiến trúc công nghệ 4 tầng triển khai nền tảng VeriScholar</p>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">12 / 17</span>
+          <span class="slide-num-pill">10 / 15</span>
         </footer>
       </section>
 
@@ -693,12 +609,12 @@
                 <p class="screen-sub">Đồng bộ trích dẫn BibTeX · ReAct tự sửa lỗi biên dịch trong MicroVM</p>
               </div>
             </div>
-            <p class="fig-caption">Hình 9: Môi trường thực thi của VeriScholar trên 100 bài báo arXiv (22.438 chunks · 2.652 entities)</p>
+            <p class="fig-caption">Hình 7: Môi trường thực thi của VeriScholar trên 100 bài báo arXiv (22.438 chunks · 2.652 entities)</p>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">13 / 17</span>
+          <span class="slide-num-pill">11 / 15</span>
         </footer>
       </section>
 
@@ -784,7 +700,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">14 / 17</span>
+          <span class="slide-num-pill">12 / 15</span>
         </footer>
       </section>
 
@@ -840,7 +756,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">15 / 17</span>
+          <span class="slide-num-pill">13 / 15</span>
         </footer>
       </section>
 
@@ -905,7 +821,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">16 / 17</span>
+          <span class="slide-num-pill">14 / 15</span>
         </footer>
       </section>
 
@@ -926,7 +842,7 @@
           <p class="thankyou-sub">Em xin chân thành cảm ơn Quý Thầy Cô trong Hội đồng đã lắng nghe!</p>
         </div>
 
-        <span class="slide-num-pill cover-num">17 / 17</span>
+        <span class="slide-num-pill cover-num">15 / 15</span>
       </section>
 
     </div>
@@ -935,7 +851,7 @@
   <!-- Presenter Controls (Auto-hides completely in Fullscreen) -->
   <nav class="deck-controls" aria-label="Presentation Controls">
     <button type="button" class="ctrl-btn" data-deck-action="prev">Prev</button>
-    <span id="deck-status" class="ctrl-status">1 / 17</span>
+    <span id="deck-status" class="ctrl-status">1 / 15</span>
     <button type="button" class="ctrl-btn" data-deck-action="next">Next</button>
     <button type="button" class="ctrl-btn" data-deck-action="notes" title="Ghi chú thuyết trình (N)">Notes</button>
     <button type="button" class="ctrl-btn" data-deck-action="grid">Slide Grid</button>
