@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Build the 15-slide VeriScholar DATN PowerPoint presentation (.pptx).
 
 Run with:
@@ -102,9 +103,7 @@ def add_textbox(
     align: PP_ALIGN = PP_ALIGN.LEFT,
     valign: MSO_ANCHOR = MSO_ANCHOR.TOP,
 ):
-    tb = slide.shapes.add_textbox(
-        Inches(left), Inches(top), Inches(width), Inches(height)
-    )
+    tb = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
     tf = tb.text_frame
     tf.word_wrap = True
     tf.vertical_anchor = valign
@@ -277,7 +276,9 @@ def add_bullet_cards(
         add_rect(slide, x, top, 0.09, height, accent)
         # Tag pill
         pill_w = min(card_w - 0.35, max(1.35, 0.11 * len(tag) + 0.38))
-        pill = add_rect(slide, x + 0.20, top + 0.11, pill_w, 0.26, soft_bg, accent, line_pt=0.8, rounded=True)
+        pill = add_rect(
+            slide, x + 0.20, top + 0.11, pill_w, 0.26, soft_bg, accent, line_pt=0.8, rounded=True
+        )
         if pill.adjustments:
             pill.adjustments[0] = 0.4
         ptf = pill.text_frame
@@ -343,7 +344,9 @@ def build_deck() -> None:
     # Decorative geometric accent bands
     add_rect(s1, 0, 0, 13.333, 0.14, TEAL)
     add_rect(s1, 0, 7.36, 13.333, 0.14, AMBER)
-    add_rect(s1, 0.55, 0.42, 12.23, 1.05, NAVY_MID, RGBColor(0x33, 0x55, 0x7A), line_pt=1.0, rounded=True)
+    add_rect(
+        s1, 0.55, 0.42, 12.23, 1.05, NAVY_MID, RGBColor(0x33, 0x55, 0x7A), line_pt=1.0, rounded=True
+    )
 
     add_textbox(
         s1,
@@ -418,16 +421,74 @@ def build_deck() -> None:
     )
 
     # Metadata panel
-    add_rect(s1, 0.85, 5.25, 11.63, 1.48, NAVY_MID, RGBColor(0x33, 0x55, 0x7A), line_pt=1.0, rounded=True)
+    add_rect(
+        s1, 0.85, 5.25, 11.63, 1.48, NAVY_MID, RGBColor(0x33, 0x55, 0x7A), line_pt=1.0, rounded=True
+    )
     add_rect(s1, 6.65, 5.45, 0.02, 1.08, RGBColor(0x47, 0x6A, 0x91))
 
-    add_textbox(s1, 1.15, 5.42, 5.3, 0.40, "Sinh viên thực hiện:  Đàm Mạnh Dũng", font_size=15, bold=True, color=WHITE)
-    add_textbox(s1, 1.15, 5.88, 5.3, 0.36, "MSSV: 2221050359  ·  Lớp: DCCTCT67_09B", font_size=13.5, color=RGBColor(0xE2, 0xE8, 0xF0))
-    add_textbox(s1, 1.15, 6.26, 5.3, 0.32, "Chuyên ngành: Hệ thống thông tin", font_size=12.5, color=RGBColor(0x94, 0xA3, 0xB8))
+    add_textbox(
+        s1,
+        1.15,
+        5.42,
+        5.3,
+        0.40,
+        "Sinh viên thực hiện:  Đàm Mạnh Dũng",
+        font_size=15,
+        bold=True,
+        color=WHITE,
+    )
+    add_textbox(
+        s1,
+        1.15,
+        5.88,
+        5.3,
+        0.36,
+        "MSSV: 2221050359  ·  Lớp: DCCTCT67_09B",
+        font_size=13.5,
+        color=RGBColor(0xE2, 0xE8, 0xF0),
+    )
+    add_textbox(
+        s1,
+        1.15,
+        6.26,
+        5.3,
+        0.32,
+        "Chuyên ngành: Hệ thống thông tin",
+        font_size=12.5,
+        color=RGBColor(0x94, 0xA3, 0xB8),
+    )
 
-    add_textbox(s1, 6.98, 5.42, 5.2, 0.40, "Giảng viên hướng dẫn:  ThS. Vũ Lan Phương", font_size=15, bold=True, color=WHITE)
-    add_textbox(s1, 6.98, 5.88, 5.2, 0.36, "Đơn vị: Khoa Công nghệ Thông tin — HUMG", font_size=13.5, color=RGBColor(0xE2, 0xE8, 0xF0))
-    add_textbox(s1, 6.98, 6.26, 5.2, 0.32, "Hà Nội, tháng 12 năm 2026", font_size=12.5, color=RGBColor(0x94, 0xA3, 0xB8))
+    add_textbox(
+        s1,
+        6.98,
+        5.42,
+        5.2,
+        0.40,
+        "Giảng viên hướng dẫn:  ThS. Vũ Lan Phương",
+        font_size=15,
+        bold=True,
+        color=WHITE,
+    )
+    add_textbox(
+        s1,
+        6.98,
+        5.88,
+        5.2,
+        0.36,
+        "Đơn vị: Khoa Công nghệ Thông tin — HUMG",
+        font_size=13.5,
+        color=RGBColor(0xE2, 0xE8, 0xF0),
+    )
+    add_textbox(
+        s1,
+        6.98,
+        6.26,
+        5.2,
+        0.32,
+        "Hà Nội, tháng 12 năm 2026",
+        font_size=12.5,
+        color=RGBColor(0x94, 0xA3, 0xB8),
+    )
 
     add_slide_number_badge(s1, 1, dark_bg=True)
     add_notes(
@@ -445,10 +506,34 @@ def build_deck() -> None:
     agenda = [
         ("01", "Đề tài", "Giới thiệu tên đề tài và phạm vi nghiên cứu VeriScholar", "1 phút", NAVY),
         ("02", "Nội dung", "Cấu trúc tổng quan bài trình bày 6 phần", "—", NAVY_MID),
-        ("03", "Lý do & Mục tiêu", "4 điểm nghẽn thực tế trong nghiên cứu khoa học và mục tiêu nền tảng", "2 phút", BLUE),
-        ("04", "Cơ sở lý thuyết & Công nghệ", "Mạch tiến hóa RAG → GraphRAG → Agentic RAG, kiến trúc & công nghệ", "6 phút", TEAL),
-        ("05", "Demo & Đánh giá thực nghiệm", "Demo trực tiếp 3 không gian, ảnh giao diện thực tế & bảng đối chứng", "4 phút", AMBER),
-        ("06", "Kết luận & Hướng phát triển", "Đóng góp cốt lõi, hạn chế và lộ trình mở rộng hệ thống", "2 phút", NAVY),
+        (
+            "03",
+            "Lý do & Mục tiêu",
+            "4 điểm nghẽn thực tế trong nghiên cứu khoa học và mục tiêu nền tảng",
+            "2 phút",
+            BLUE,
+        ),
+        (
+            "04",
+            "Cơ sở lý thuyết & Công nghệ",
+            "Mạch tiến hóa RAG → GraphRAG → Agentic RAG, kiến trúc & công nghệ",
+            "6 phút",
+            TEAL,
+        ),
+        (
+            "05",
+            "Demo & Đánh giá thực nghiệm",
+            "Demo trực tiếp 3 không gian, ảnh giao diện thực tế & bảng đối chứng",
+            "4 phút",
+            AMBER,
+        ),
+        (
+            "06",
+            "Kết luận & Hướng phát triển",
+            "Đóng góp cốt lõi, hạn chế và lộ trình mở rộng hệ thống",
+            "2 phút",
+            NAVY,
+        ),
     ]
     for idx, (num, heading, desc, mins, accent) in enumerate(agenda):
         y = 1.38 + idx * 0.89
@@ -466,8 +551,29 @@ def build_deck() -> None:
         nr.font.bold = True
         nr.font.color.rgb = WHITE
 
-        add_textbox(s2, 1.62, y + 0.10, 3.35, 0.56, heading, font_size=15.5, bold=True, color=NAVY, valign=MSO_ANCHOR.MIDDLE)
-        add_textbox(s2, 5.00, y + 0.10, 6.25, 0.56, desc, font_size=13.5, color=TEXT_BODY, valign=MSO_ANCHOR.MIDDLE)
+        add_textbox(
+            s2,
+            1.62,
+            y + 0.10,
+            3.35,
+            0.56,
+            heading,
+            font_size=15.5,
+            bold=True,
+            color=NAVY,
+            valign=MSO_ANCHOR.MIDDLE,
+        )
+        add_textbox(
+            s2,
+            5.00,
+            y + 0.10,
+            6.25,
+            0.56,
+            desc,
+            font_size=13.5,
+            color=TEXT_BODY,
+            valign=MSO_ANCHOR.MIDDLE,
+        )
 
         # Time pill
         tp = add_rect(s2, 11.42, y + 0.20, 1.06, 0.36, BG_SLIDE, BORDER, line_pt=0.8, rounded=True)
@@ -494,7 +600,13 @@ def build_deck() -> None:
     # SLIDE 3: 3. LÝ DO & MỤC TIÊU (1) — BÀI TOÁN THỰC TẾ
     # =========================================================================
     s3 = prs.slides.add_slide(blank)
-    add_chrome(s3, "LÝ DO & MỤC TIÊU NGHIÊN CỨU", "Quy trình nghiên cứu khoa học hiện nay đứt gãy ở bốn khâu trọng yếu", 3, BLUE)
+    add_chrome(
+        s3,
+        "LÝ DO & MỤC TIÊU NGHIÊN CỨU",
+        "Quy trình nghiên cứu khoa học hiện nay đứt gãy ở bốn khâu trọng yếu",
+        3,
+        BLUE,
+    )
 
     add_bullet_cards(
         s3,
@@ -532,7 +644,13 @@ def build_deck() -> None:
     # SLIDE 4: 3. LÝ DO & MỤC TIÊU (2) — MỤC TIÊU VERISCHOLAR
     # =========================================================================
     s4 = prs.slides.add_slide(blank)
-    add_chrome(s4, "LÝ DO & MỤC TIÊU NGHIÊN CỨU", "VeriScholar hợp nhất ba phân hệ học thuật trên một lõi AI kiểm chứng", 4, BLUE)
+    add_chrome(
+        s4,
+        "LÝ DO & MỤC TIÊU NGHIÊN CỨU",
+        "VeriScholar hợp nhất ba phân hệ học thuật trên một lõi AI kiểm chứng",
+        4,
+        BLUE,
+    )
 
     add_textbox(
         s4,
@@ -592,20 +710,54 @@ def build_deck() -> None:
     # Quantitative Objectives Strip
     add_rect(s4, 0.45, 4.74, 12.43, 2.04, WHITE, BORDER, line_pt=1.1, rounded=True)
     add_rect(s4, 0.45, 4.74, 0.10, 2.04, NAVY)
-    add_textbox(s4, 0.72, 4.86, 11.9, 0.34, "5 Mục tiêu kỹ thuật định lượng cụ thể của đề tài:", font_size=14.5, bold=True, color=NAVY)
+    add_textbox(
+        s4,
+        0.72,
+        4.86,
+        11.9,
+        0.34,
+        "5 Mục tiêu kỹ thuật định lượng cụ thể của đề tài:",
+        font_size=14.5,
+        bold=True,
+        color=NAVY,
+    )
 
     metrics = [
         ("CAS SHA-256", "Khử trùng lặp tệp PDF nhị phân & quản lý vòng đời qua ref_count"),
         ("IoU ≥ 0.85", "Đối chiếu chính xác khung tọa độ trích dẫn trên bản gốc PDF"),
         ("ACID GraphRAG", "Lưu trữ đồng bộ Vector 1536d & Đồ thị 4 thực thể trên PostgreSQL 16"),
-        ("Self-Healing > 90%", "Tác nhân LangGraph ReAct tự sửa lỗi biên dịch LaTeX trong E2B Sandbox"),
+        (
+            "Self-Healing > 90%",
+            "Tác nhân LangGraph ReAct tự sửa lỗi biên dịch LaTeX trong E2B Sandbox",
+        ),
         ("BYOK AES-256-GCM", "Mã hóa khóa API người dùng tự cấp, chỉ giải mã tạm thời trên RAM"),
     ]
     for i, (m_head, m_desc) in enumerate(metrics):
         mx = 0.72 + i * 2.40
         add_rect(s4, mx, 5.30, 2.26, 1.32, BG_SLIDE, BORDER, line_pt=0.8, rounded=True)
-        add_textbox(s4, mx + 0.10, 5.40, 2.06, 0.34, m_head, font_size=12.5, bold=True, color=TEAL_DARK, align=PP_ALIGN.CENTER)
-        add_textbox(s4, mx + 0.10, 5.76, 2.06, 0.80, m_desc, font_size=10.5, color=TEXT_BODY, align=PP_ALIGN.CENTER)
+        add_textbox(
+            s4,
+            mx + 0.10,
+            5.40,
+            2.06,
+            0.34,
+            m_head,
+            font_size=12.5,
+            bold=True,
+            color=TEAL_DARK,
+            align=PP_ALIGN.CENTER,
+        )
+        add_textbox(
+            s4,
+            mx + 0.10,
+            5.76,
+            2.06,
+            0.80,
+            m_desc,
+            font_size=10.5,
+            color=TEXT_BODY,
+            align=PP_ALIGN.CENTER,
+        )
 
     add_notes(
         s4,
@@ -617,7 +769,13 @@ def build_deck() -> None:
     # SLIDE 5: 4. CƠ SỞ LÝ THUYẾT (1) — RAG & ADVANCED RAG LÀ GÌ?
     # =========================================================================
     s5 = prs.slides.add_slide(blank)
-    add_chrome(s5, "CƠ SỞ LÝ THUYẾT · 1 / 3", "RAG và Advanced RAG đảm bảo truy xuất chính xác cho phân hệ Đọc sâu", 5, TEAL)
+    add_chrome(
+        s5,
+        "CƠ SỞ LÝ THUYẾT · 1 / 3",
+        "RAG và Advanced RAG đảm bảo truy xuất chính xác cho phân hệ Đọc sâu",
+        5,
+        TEAL,
+    )
 
     add_bullet_cards(
         s5,
@@ -656,7 +814,13 @@ def build_deck() -> None:
     # SLIDE 6: 4. CƠ SỞ LÝ THUYẾT (2) — GRAPHRAG LÀ GÌ?
     # =========================================================================
     s6 = prs.slides.add_slide(blank)
-    add_chrome(s6, "CƠ SỞ LÝ THUYẾT · 2 / 3", "GraphRAG mô hình hóa liên kết liên tài liệu bằng đồ thị bốn thực thể", 6, TEAL)
+    add_chrome(
+        s6,
+        "CƠ SỞ LÝ THUYẾT · 2 / 3",
+        "GraphRAG mô hình hóa liên kết liên tài liệu bằng đồ thị bốn thực thể",
+        6,
+        TEAL,
+    )
 
     add_bullet_cards(
         s6,
@@ -694,7 +858,13 @@ def build_deck() -> None:
     # SLIDE 7: 4. CƠ SỞ LÝ THUYẾT (3) — AGENTIC RAG LÀ GÌ?
     # =========================================================================
     s7 = prs.slides.add_slide(blank)
-    add_chrome(s7, "CƠ SỞ LÝ THUYẾT · 3 / 3", "Agentic RAG tái sử dụng kho tri thức cho soạn thảo học thuật tin cậy", 7, TEAL)
+    add_chrome(
+        s7,
+        "CƠ SỞ LÝ THUYẾT · 3 / 3",
+        "Agentic RAG tái sử dụng kho tri thức cho soạn thảo học thuật tin cậy",
+        7,
+        TEAL,
+    )
 
     add_bullet_cards(
         s7,
@@ -732,7 +902,13 @@ def build_deck() -> None:
     # SLIDE 8: 4. KIẾN TRÚC TỔNG THỂ HỆ THỐNG AI VERISCHOLAR
     # =========================================================================
     s8 = prs.slides.add_slide(blank)
-    add_chrome(s8, "KIẾN TRÚC & CÔNG NGHỆ · 1 / 3", "Kiến trúc tổng thể VeriScholar hợp nhất hai pha lập chỉ mục và suy luận", 8, TEAL)
+    add_chrome(
+        s8,
+        "KIẾN TRÚC & CÔNG NGHỆ · 1 / 3",
+        "Kiến trúc tổng thể VeriScholar hợp nhất hai pha lập chỉ mục và suy luận",
+        8,
+        TEAL,
+    )
 
     add_bullet_cards(
         s8,
@@ -770,7 +946,13 @@ def build_deck() -> None:
     # SLIDE 9: 4. TỰ KIỂM CHỨNG (SELF-REFLECTION) & ĐỐI SOÁT TRÍCH DẪN
     # =========================================================================
     s9 = prs.slides.add_slide(blank)
-    add_chrome(s9, "KIẾN TRÚC & CÔNG NGHỆ · 2 / 3", "Tự kiểm chứng bằng chứng và đối soát tọa độ PDF triệt tiêu ảo giác", 9, TEAL)
+    add_chrome(
+        s9,
+        "KIẾN TRÚC & CÔNG NGHỆ · 2 / 3",
+        "Tự kiểm chứng bằng chứng và đối soát tọa độ PDF triệt tiêu ảo giác",
+        9,
+        TEAL,
+    )
 
     add_bullet_cards(
         s9,
@@ -808,7 +990,13 @@ def build_deck() -> None:
     # SLIDE 10: 4. CÔNG NGHỆ & HẠ TẦNG TRIỂN KHAI (TECH STACK SHOWCASE)
     # =========================================================================
     s10 = prs.slides.add_slide(blank)
-    add_chrome(s10, "KIẾN TRÚC & CÔNG NGHỆ · 3 / 3", "Kiến trúc Lục giác bốn tầng đảm bảo tách biệt miền nghiệp vụ và hạ tầng", 10, TEAL)
+    add_chrome(
+        s10,
+        "KIẾN TRÚC & CÔNG NGHỆ · 3 / 3",
+        "Kiến trúc Lục giác bốn tầng đảm bảo tách biệt miền nghiệp vụ và hạ tầng",
+        10,
+        TEAL,
+    )
 
     tiers = [
         (
@@ -823,7 +1011,11 @@ def build_deck() -> None:
             "Tầng 2 · Lõi Nghiệp vụ & Điều phối AI (Backend)",
             "FastAPI · Python · Kiến trúc Lục giác · LangGraph ReAct · Nhóm mô hình GPT-6",
             "Cô lập lõi miền nghiệp vụ thuần khiết; hỗ trợ 4 mô hình chính thức: gpt-6-luna, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra.",
-            [TECH_LOGO_DIR / "fastapi.png", TECH_LOGO_DIR / "python.png", TECH_LOGO_DIR / "langgraph.png"],
+            [
+                TECH_LOGO_DIR / "fastapi.png",
+                TECH_LOGO_DIR / "python.png",
+                TECH_LOGO_DIR / "langgraph.png",
+            ],
             TEAL,
             TEAL_BG,
         ),
@@ -839,7 +1031,12 @@ def build_deck() -> None:
             "Tầng 4 · Thực thi, Giám sát & Bảo mật (Infra & Ops)",
             "E2B MicroVM Sandbox · Langfuse Observability · Docker · Azure · BYOK AES-256-GCM",
             "Biên dịch LaTeX cô lập an toàn, truy vết real-time từng bước suy luận AI và mã hóa khóa người dùng tự cấp.",
-            [TECH_LOGO_DIR / "e2b.png", TECH_LOGO_DIR / "langfuse.png", TECH_LOGO_DIR / "docker.png", TECH_LOGO_DIR / "azure.png"],
+            [
+                TECH_LOGO_DIR / "e2b.png",
+                TECH_LOGO_DIR / "langfuse.png",
+                TECH_LOGO_DIR / "docker.png",
+                TECH_LOGO_DIR / "azure.png",
+            ],
             AMBER,
             AMBER_BG,
         ),
@@ -854,13 +1051,17 @@ def build_deck() -> None:
         add_rect(s10, 0.68, y, 0.11, 0.94, accent)
 
         add_textbox(s10, 0.94, y + 0.06, 7.6, 0.28, t_head, font_size=13.5, bold=True, color=NAVY)
-        add_textbox(s10, 0.94, y + 0.34, 7.6, 0.26, t_stack, font_size=11.2, bold=True, color=accent)
+        add_textbox(
+            s10, 0.94, y + 0.34, 7.6, 0.26, t_stack, font_size=11.2, bold=True, color=accent
+        )
         add_textbox(s10, 0.94, y + 0.60, 7.6, 0.30, t_desc, font_size=10.5, color=TEXT_BODY)
 
         # Logos container on right
         logo_box_w = 3.72
         logo_box_x = 8.76
-        add_rect(s10, logo_box_x, y + 0.12, logo_box_w, 0.70, WHITE, BORDER, line_pt=0.7, rounded=True)
+        add_rect(
+            s10, logo_box_x, y + 0.12, logo_box_w, 0.70, WHITE, BORDER, line_pt=0.7, rounded=True
+        )
         slot_w = (logo_box_w - 0.24) / len(logos)
         for li, lp in enumerate(logos):
             add_picture_fit(s10, lp, logo_box_x + 0.12 + li * slot_w, y + 0.18, slot_w - 0.08, 0.58)
@@ -876,8 +1077,29 @@ def build_deck() -> None:
         cx = 0.68 + ci * 3.03
         add_rect(s10, cx, 5.58, 2.88, 0.76, BG_SLIDE, BORDER, line_pt=0.8, rounded=True)
         add_rect(s10, cx, 5.58, 2.88, 0.07, NAVY)
-        add_textbox(s10, cx + 0.08, 5.68, 2.72, 0.28, ch, font_size=10.5, bold=True, color=NAVY, align=PP_ALIGN.CENTER)
-        add_textbox(s10, cx + 0.08, 5.96, 2.72, 0.32, cd, font_size=9.8, color=TEXT_BODY, align=PP_ALIGN.CENTER)
+        add_textbox(
+            s10,
+            cx + 0.08,
+            5.68,
+            2.72,
+            0.28,
+            ch,
+            font_size=10.5,
+            bold=True,
+            color=NAVY,
+            align=PP_ALIGN.CENTER,
+        )
+        add_textbox(
+            s10,
+            cx + 0.08,
+            5.96,
+            2.72,
+            0.32,
+            cd,
+            font_size=9.8,
+            color=TEXT_BODY,
+            align=PP_ALIGN.CENTER,
+        )
 
     add_textbox(
         s10,
@@ -904,7 +1126,13 @@ def build_deck() -> None:
     # SLIDE 11: 5. DEMO & THỰC NGHIỆM (1) — KỊCH BẢN DEMO TRỰC TIẾP
     # =========================================================================
     s11 = prs.slides.add_slide(blank)
-    add_chrome(s11, "DEMO & THỰC NGHIỆM · 1 / 3", "Trình diễn trực tiếp ba kịch bản khép kín trên kho 100 bài báo arXiv", 11, AMBER)
+    add_chrome(
+        s11,
+        "DEMO & THỰC NGHIỆM · 1 / 3",
+        "Trình diễn trực tiếp ba kịch bản khép kín trên kho 100 bài báo arXiv",
+        11,
+        AMBER,
+    )
 
     add_bullet_cards(
         s11,
@@ -948,14 +1176,35 @@ def build_deck() -> None:
     # SLIDE 12: 5. DEMO & THỰC NGHIỆM (2) — GIAO DIỆN THỰC TẾ 3 KHÔNG GIAN
     # =========================================================================
     s12 = prs.slides.add_slide(blank)
-    add_chrome(s12, "DEMO & THỰC NGHIỆM · 2 / 3", "Giao diện vận hành thực tế của ba phân hệ học thuật VeriScholar", 12, AMBER)
+    add_chrome(
+        s12,
+        "DEMO & THỰC NGHIỆM · 2 / 3",
+        "Giao diện vận hành thực tế của ba phân hệ học thuật VeriScholar",
+        12,
+        AMBER,
+    )
 
     add_rect(s12, 0.45, 1.28, 12.43, 5.54, WHITE, BORDER, line_pt=1.1, rounded=True)
 
     screens = [
-        ("1. Đọc sâu PDF & Đối soát Bbox", "/reading · Socratic Assistant", FRONTEND_DIR / "deep_read_paper.png", TEAL),
-        ("2. Đồ thị Tri thức GraphRAG", "/graph · Knowledge Graph", FRONTEND_DIR / "graph.png", BLUE),
-        ("3. Soạn thảo LaTeX Tự sửa lỗi", "/writing · LaTeX Co-Author", FRONTEND_DIR / "writing_paper.png", AMBER),
+        (
+            "1. Đọc sâu PDF & Đối soát Bbox",
+            "/reading · Socratic Assistant",
+            FRONTEND_DIR / "deep_read_paper.png",
+            TEAL,
+        ),
+        (
+            "2. Đồ thị Tri thức GraphRAG",
+            "/graph · Knowledge Graph",
+            FRONTEND_DIR / "graph.png",
+            BLUE,
+        ),
+        (
+            "3. Soạn thảo LaTeX Tự sửa lỗi",
+            "/writing · LaTeX Co-Author",
+            FRONTEND_DIR / "writing_paper.png",
+            AMBER,
+        ),
     ]
     for i, (stitle, ssub, spath, accent) in enumerate(screens):
         x = 0.65 + i * 4.08
@@ -991,12 +1240,20 @@ def build_deck() -> None:
     # SLIDE 13: 5. DEMO & THỰC NGHIỆM (3) — KẾT QUẢ ĐÁNH GIÁ THỰC NGHIỆM
     # =========================================================================
     s13 = prs.slides.add_slide(blank)
-    add_chrome(s13, "DEMO & THỰC NGHIỆM · 3 / 3", "Truy xuất kết hợp nâng Recall@5 lên 94.44% với độ bám sát 97.75%", 13, AMBER)
+    add_chrome(
+        s13,
+        "DEMO & THỰC NGHIỆM · 3 / 3",
+        "Truy xuất kết hợp nâng Recall@5 lên 94.44% với độ bám sát 97.75%",
+        13,
+        AMBER,
+    )
 
     # Styled native PowerPoint table (Bảng 1)
     add_rect(s13, 0.45, 1.28, 12.43, 3.30, WHITE, BORDER, line_pt=1.1, rounded=True)
     rows, cols = 4, 5
-    tbl_shape = s13.shapes.add_table(rows, cols, Inches(0.70), Inches(1.48), Inches(11.93), Inches(2.50))
+    tbl_shape = s13.shapes.add_table(
+        rows, cols, Inches(0.70), Inches(1.48), Inches(11.93), Inches(2.50)
+    )
     tbl = tbl_shape.table
     col_widths = [4.53, 1.85, 1.85, 1.85, 1.85]
     for ci, cw in enumerate(col_widths):
@@ -1006,7 +1263,13 @@ def build_deck() -> None:
     data = [
         ["Chỉ tìm theo Ngữ nghĩa (Dense Vector)", "80.56%", "0.7882", "0.7985", "65.12 ms"],
         ["Chỉ tìm theo Từ khóa (Sparse BM25)", "83.33%", "0.7964", "0.8241", "46.21 ms"],
-        ["VeriScholar (Kết hợp Ngữ nghĩa + Từ khóa + Tái xếp hạng)", "94.44%", "0.9444", "0.9444", "93.95 ms"],
+        [
+            "VeriScholar (Kết hợp Ngữ nghĩa + Từ khóa + Tái xếp hạng)",
+            "94.44%",
+            "0.9444",
+            "0.9444",
+            "93.95 ms",
+        ],
     ]
 
     for ci, h in enumerate(headers):
@@ -1057,18 +1320,70 @@ def build_deck() -> None:
 
     # 4 KPI Highlight Cards
     kpis = [
-        ("97.75%", "Độ bám sát nguồn (Groundedness)", "Triệt tiêu hiệu quả hiện tượng suy diễn không có bằng chứng", TEAL),
-        ("IoU = 0.88", "Khớp tọa độ PDF gốc", "Vượt mục tiêu ≥ 0.85 khi khoanh vùng trên tài liệu hai cột", BLUE),
-        ("96.0%", "Tự sửa lỗi biên dịch LaTeX", "Phục hồi thành công 24/25 ca lỗi thực tế trong E2B Sandbox", AMBER),
-        ("580 Tests", "Kiểm thử tự động pass 100%", "340 Backend pytest + 240 Frontend vitest chạy trong 13.02s", NAVY),
+        (
+            "97.75%",
+            "Độ bám sát nguồn (Groundedness)",
+            "Triệt tiêu hiệu quả hiện tượng suy diễn không có bằng chứng",
+            TEAL,
+        ),
+        (
+            "IoU = 0.88",
+            "Khớp tọa độ PDF gốc",
+            "Vượt mục tiêu ≥ 0.85 khi khoanh vùng trên tài liệu hai cột",
+            BLUE,
+        ),
+        (
+            "96.0%",
+            "Tự sửa lỗi biên dịch LaTeX",
+            "Phục hồi thành công 24/25 ca lỗi thực tế trong E2B Sandbox",
+            AMBER,
+        ),
+        (
+            "580 Tests",
+            "Kiểm thử tự động pass 100%",
+            "340 Backend pytest + 240 Frontend vitest chạy trong 13.02s",
+            NAVY,
+        ),
     ]
     for i, (val, label, sub, accent) in enumerate(kpis):
         x = 0.45 + i * 3.16
         add_rect(s13, x, 4.78, 2.95, 2.02, WHITE, BORDER, line_pt=1.1, rounded=True)
         add_rect(s13, x, 4.78, 2.95, 0.10, accent)
-        add_textbox(s13, x + 0.15, 4.98, 2.65, 0.56, val, font_size=26, bold=True, color=accent, align=PP_ALIGN.CENTER)
-        add_textbox(s13, x + 0.15, 5.56, 2.65, 0.36, label, font_size=12.5, bold=True, color=NAVY, align=PP_ALIGN.CENTER)
-        add_textbox(s13, x + 0.15, 5.96, 2.65, 0.74, sub, font_size=10.8, color=TEXT_BODY, align=PP_ALIGN.CENTER)
+        add_textbox(
+            s13,
+            x + 0.15,
+            4.98,
+            2.65,
+            0.56,
+            val,
+            font_size=26,
+            bold=True,
+            color=accent,
+            align=PP_ALIGN.CENTER,
+        )
+        add_textbox(
+            s13,
+            x + 0.15,
+            5.56,
+            2.65,
+            0.36,
+            label,
+            font_size=12.5,
+            bold=True,
+            color=NAVY,
+            align=PP_ALIGN.CENTER,
+        )
+        add_textbox(
+            s13,
+            x + 0.15,
+            5.96,
+            2.65,
+            0.74,
+            sub,
+            font_size=10.8,
+            color=TEXT_BODY,
+            align=PP_ALIGN.CENTER,
+        )
 
     add_notes(
         s13,
@@ -1080,39 +1395,102 @@ def build_deck() -> None:
     # SLIDE 14: 6. KẾT LUẬN & HƯỚNG PHÁT TRIỂN
     # =========================================================================
     s14 = prs.slides.add_slide(blank)
-    add_chrome(s14, "KẾT LUẬN & HƯỚNG PHÁT TRIỂN", "Hoàn thành mục tiêu nghiên cứu và định hướng mở rộng nền tảng", 14, NAVY)
+    add_chrome(
+        s14,
+        "KẾT LUẬN & HƯỚNG PHÁT TRIỂN",
+        "Hoàn thành mục tiêu nghiên cứu và định hướng mở rộng nền tảng",
+        14,
+        NAVY,
+    )
 
     # Left Card: Kết quả đạt được
     add_rect(s14, 0.45, 1.32, 6.08, 5.44, WHITE, BORDER, line_pt=1.1, rounded=True)
     add_rect(s14, 0.45, 1.32, 6.08, 0.12, TEAL)
-    add_textbox(s14, 0.72, 1.56, 5.54, 0.42, "Kết quả đạt được (100% mục tiêu đề cương)", font_size=17, bold=True, color=NAVY)
+    add_textbox(
+        s14,
+        0.72,
+        1.56,
+        5.54,
+        0.42,
+        "Kết quả đạt được (100% mục tiêu đề cương)",
+        font_size=17,
+        bold=True,
+        color=NAVY,
+    )
 
     achievements = [
-        ("Kiến trúc chuẩn mực & ACID:", "Hoàn thiện Kiến trúc Lục giác kết hợp PostgreSQL 16 + pgvector (20 bảng), đồng bộ siêu dữ liệu, vector 1536d và đồ thị tri thức."),
-        ("Truy xuất lai & Kiểm chứng Bbox:", "Tích hợp Advanced RAG + Self-Reflection đạt Recall@5 94.44%, Groundedness 97.75% và khớp tọa độ PDF IoU = 0.88."),
-        ("GraphRAG & Graph Wiki:", "Xây dựng đồ thị 4 thực thể liên tài liệu và tự động sinh trang tổng hợp cộng đồng hỗ trợ nghiên cứu tổng quan."),
-        ("LaTeX Tự phục hồi & Bảo mật BYOK:", "Tác nhân LangGraph ReAct trong E2B Sandbox tự sửa lỗi LaTeX đạt 96.0%; bảo vệ khóa API người dùng bằng AES-256-GCM."),
+        (
+            "Kiến trúc chuẩn mực & ACID:",
+            "Hoàn thiện Kiến trúc Lục giác kết hợp PostgreSQL 16 + pgvector (20 bảng), đồng bộ siêu dữ liệu, vector 1536d và đồ thị tri thức.",
+        ),
+        (
+            "Truy xuất lai & Kiểm chứng Bbox:",
+            "Tích hợp Advanced RAG + Self-Reflection đạt Recall@5 94.44%, Groundedness 97.75% và khớp tọa độ PDF IoU = 0.88.",
+        ),
+        (
+            "GraphRAG & Graph Wiki:",
+            "Xây dựng đồ thị 4 thực thể liên tài liệu và tự động sinh trang tổng hợp cộng đồng hỗ trợ nghiên cứu tổng quan.",
+        ),
+        (
+            "LaTeX Tự phục hồi & Bảo mật BYOK:",
+            "Tác nhân LangGraph ReAct trong E2B Sandbox tự sửa lỗi LaTeX đạt 96.0%; bảo vệ khóa API người dùng bằng AES-256-GCM.",
+        ),
     ]
     for i, (ah, ab) in enumerate(achievements):
         y = 2.12 + i * 1.12
-        add_rect(s14, 0.72, y, 5.54, 0.98, TEAL_BG, RGBColor(0x99, 0xF6, 0xE4), line_pt=0.8, rounded=True)
-        add_textbox(s14, 0.88, y + 0.08, 5.22, 0.30, f"✓  {ah}", font_size=12.5, bold=True, color=TEAL_DARK)
+        add_rect(
+            s14, 0.72, y, 5.54, 0.98, TEAL_BG, RGBColor(0x99, 0xF6, 0xE4), line_pt=0.8, rounded=True
+        )
+        add_textbox(
+            s14, 0.88, y + 0.08, 5.22, 0.30, f"✓  {ah}", font_size=12.5, bold=True, color=TEAL_DARK
+        )
         add_textbox(s14, 0.88, y + 0.38, 5.22, 0.56, ab, font_size=11.3, color=TEXT_BODY)
 
     # Right Card: Hướng phát triển
     add_rect(s14, 6.80, 1.32, 6.08, 5.44, WHITE, BORDER, line_pt=1.1, rounded=True)
     add_rect(s14, 6.80, 1.32, 6.08, 0.12, AMBER)
-    add_textbox(s14, 7.07, 1.56, 5.54, 0.42, "Hướng phát triển tiếp theo", font_size=17, bold=True, color=NAVY)
+    add_textbox(
+        s14,
+        7.07,
+        1.56,
+        5.54,
+        0.42,
+        "Hướng phát triển tiếp theo",
+        font_size=17,
+        bold=True,
+        color=NAVY,
+    )
 
     future = [
-        ("1. Vận hành nội bộ (Local LLM & TeX Live):", "Tích hợp động cơ suy luận mở (vLLM, Ollama) cùng cụm biên dịch TeX Live cô lập (gVisor) để triển khai độc lập trong mạng nội bộ không cần Internet."),
-        ("2. Chỉ mục công khai dùng chung (Canonical CAS):", "Mở rộng cơ chế CAS SHA-256 sang chia sẻ chỉ mục vector cho các bài báo truy cập mở ở quy mô toàn trường, tối ưu chi phí lưu trữ và tính toán."),
-        ("3. GraphRAG Đa phương thức & Cộng tác thời gian thực:", "Trích xuất trực tiếp bảng biểu, biểu đồ và công thức từ ảnh PDF vào đồ thị tri thức; tích hợp CRDT (Yjs) hỗ trợ nhiều đồng tác giả viết bài cùng lúc."),
+        (
+            "1. Vận hành nội bộ (Local LLM & TeX Live):",
+            "Tích hợp động cơ suy luận mở (vLLM, Ollama) cùng cụm biên dịch TeX Live cô lập (gVisor) để triển khai độc lập trong mạng nội bộ không cần Internet.",
+        ),
+        (
+            "2. Chỉ mục công khai dùng chung (Canonical CAS):",
+            "Mở rộng cơ chế CAS SHA-256 sang chia sẻ chỉ mục vector cho các bài báo truy cập mở ở quy mô toàn trường, tối ưu chi phí lưu trữ và tính toán.",
+        ),
+        (
+            "3. GraphRAG Đa phương thức & Cộng tác thời gian thực:",
+            "Trích xuất trực tiếp bảng biểu, biểu đồ và công thức từ ảnh PDF vào đồ thị tri thức; tích hợp CRDT (Yjs) hỗ trợ nhiều đồng tác giả viết bài cùng lúc.",
+        ),
     ]
     for i, (fh, fb) in enumerate(future):
         y = 2.12 + i * 1.48
-        add_rect(s14, 7.07, y, 5.54, 1.32, AMBER_BG, RGBColor(0xFD, 0xE6, 0x8A), line_pt=0.8, rounded=True)
-        add_textbox(s14, 7.23, y + 0.10, 5.22, 0.34, fh, font_size=12.8, bold=True, color=AMBER_DARK)
+        add_rect(
+            s14,
+            7.07,
+            y,
+            5.54,
+            1.32,
+            AMBER_BG,
+            RGBColor(0xFD, 0xE6, 0x8A),
+            line_pt=0.8,
+            rounded=True,
+        )
+        add_textbox(
+            s14, 7.23, y + 0.10, 5.22, 0.34, fh, font_size=12.8, bold=True, color=AMBER_DARK
+        )
         add_textbox(s14, 7.23, y + 0.46, 5.22, 0.80, fb, font_size=11.5, color=TEXT_BODY)
 
     add_notes(
@@ -1182,7 +1560,17 @@ def build_deck() -> None:
         align=PP_ALIGN.CENTER,
     )
 
-    add_rect(s15, 1.65, 5.15, 10.03, 1.35, NAVY_MID, RGBColor(0x33, 0x55, 0x7A), line_pt=1.0, rounded=True)
+    add_rect(
+        s15,
+        1.65,
+        5.15,
+        10.03,
+        1.35,
+        NAVY_MID,
+        RGBColor(0x33, 0x55, 0x7A),
+        line_pt=1.0,
+        rounded=True,
+    )
     add_textbox(
         s15,
         2.0,
