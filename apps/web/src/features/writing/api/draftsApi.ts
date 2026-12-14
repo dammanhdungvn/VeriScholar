@@ -624,11 +624,18 @@ export const draftsApi = {
         }
       },
       onclose() {
-        if (!streamTerminatedCleanly) {
+        if (!streamTerminatedCleanly && !callbacks.signal?.aborted) {
           throw new Error("SSE stream closed unexpectedly before completion.");
         }
       },
       onerror(err) {
+        // Firefox can throw TypeError("Error in input stream") when the HTTP/1.1 chunked
+        // SSE connection closes immediately after `done` or when aborted by the user.
+        if (streamTerminatedCleanly || callbacks.signal?.aborted) {
+          const abortErr = new Error("SSE stream already terminated");
+          abortErr.name = "AbortError";
+          throw abortErr;
+        }
         callbacks.onError?.(err);
         throw err;
       },

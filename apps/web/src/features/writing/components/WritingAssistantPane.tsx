@@ -783,6 +783,7 @@ export function WritingAssistantPane({
     let refreshedPdfSinceLastEdit = false;
     let compileRefreshPromise: Promise<boolean> | null = null;
     let rootBibRemovedDuringTurn = false;
+    let hasHandledStreamError = false;
 
     try {
       const streamAssistantChat =
@@ -1086,6 +1087,7 @@ export function WritingAssistantPane({
             );
           },
           onError: (err) => {
+            hasHandledStreamError = true;
             rafBuffer.flushAll();
             console.error("Stream draft chat error:", err);
             const errorMsg =
@@ -1112,7 +1114,7 @@ export function WritingAssistantPane({
       );
     } catch (err: any) {
       rafBuffer.flushAll();
-      if (err?.name !== "AbortError") {
+      if (err?.name !== "AbortError" && !hasHandledStreamError) {
         console.error("Failed to stream chat:", err);
         const errMsg =
           typeof err === "string"

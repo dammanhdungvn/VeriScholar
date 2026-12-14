@@ -1,5 +1,7 @@
 """API Endpoints for Academic Research Writing & Drafts (Module 2)."""
 
+import asyncio
+import contextlib
 import io
 import json
 import math
@@ -1031,36 +1033,66 @@ async def chat_stream(
         )
 
     async def sse_generator() -> AsyncIterator[str]:
+        queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+        async def _producer() -> None:
+            try:
+                async for ev in draft_service.stream_chat_assist(
+                    user_id=current_user.id,
+                    draft_id=id,
+                    message=effective_prompt,
+                    current_content=request.current_content,
+                    current_bib_content=request.current_bib_content,
+                    version=request.version,
+                    user_email=current_user.email,
+                    model=request.model,
+                    reasoning_effort=request.reasoning_effort,
+                    thread_id=request.thread_id,
+                    thread=resolved_thread,
+                    create_new_thread=request.create_new_thread,
+                    active_skill=request.active_skill,
+                    mentions=request.mentions,
+                    attachment_ids=request.attachment_ids,
+                    quotes=request.quotes,
+                    **stream_extra_kwargs,
+                ):
+                    await queue.put(("event", ev))
+            except Exception as exc:
+                await queue.put(("error", exc))
+            finally:
+                await queue.put(("done", None))
+
+        producer_task = asyncio.create_task(_producer())
         try:
-            async for ev in draft_service.stream_chat_assist(
-                user_id=current_user.id,
-                draft_id=id,
-                message=effective_prompt,
-                current_content=request.current_content,
-                current_bib_content=request.current_bib_content,
-                version=request.version,
-                user_email=current_user.email,
-                model=request.model,
-                reasoning_effort=request.reasoning_effort,
-                thread_id=request.thread_id,
-                thread=resolved_thread,
-                create_new_thread=request.create_new_thread,
-                active_skill=request.active_skill,
-                mentions=request.mentions,
-                attachment_ids=request.attachment_ids,
-                quotes=request.quotes,
-                **stream_extra_kwargs,
-            ):
+            while True:
+                try:
+                    kind, payload = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except TimeoutError:
+                    # Keep SSE alive through Nginx/Firefox during long reasoning or compile steps
+                    yield ": keepalive\n\n"
+                    continue
+                if kind == "done":
+                    break
+                if kind == "error":
+                    logger.error("draft_chat_stream_error", draft_id=str(id), error=str(payload))
+                    err_data = {"error": str(payload)}
+                    yield (
+                        "event: error\ndata: "
+                        f"{json.dumps(err_data, ensure_ascii=False, default=str)}\n\n"
+                    )
+                    break
+                ev = payload
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
                 if not ev_data and "text" in ev:
                     ev_data = {"text": ev["text"]}
                 serialized_data = json.dumps(ev_data, ensure_ascii=False, default=str)
                 yield f"event: {ev_name}\ndata: {serialized_data}\n\n"
-        except Exception as exc:
-            logger.error("draft_chat_stream_error", draft_id=str(id), error=str(exc))
-            err_data = {"error": str(exc)}
-            yield f"event: error\ndata: {json.dumps(err_data, ensure_ascii=False, default=str)}\n\n"
+        finally:
+            if not producer_task.done():
+                producer_task.cancel()
+            with contextlib.suppress(BaseException):
+                await producer_task
 
     return StreamingResponse(
         sse_generator(),
