@@ -8,7 +8,7 @@ import type {
 } from "@/features/feedback/api/feedbackApi";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
-import { generateRequestId } from "@/lib/api-client";
+import { generateRequestId, resolveApiUrl } from "@/lib/api-client";
 import {
   useRafStreamBuffer,
   normalizeQuotesMetadata,
@@ -32,9 +32,6 @@ export interface SendMessageOptions {
   quotes?: QueuedQuoteItem[];
   images?: File[];
 }
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
-const API_PREFIX = import.meta.env.VITE_API_PREFIX || "/api/v1";
 
 interface UseStreamingChatOptions {
   activeSessionId?: string;
@@ -438,7 +435,7 @@ export function useStreamingChat({
       };
 
       const token = typeof window !== "undefined" ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) : null;
-      const url = `${API_BASE_URL}${API_PREFIX}/sessions/${effectiveSessionId}/messages`;
+      const url = resolveApiUrl(`/sessions/${effectiveSessionId}/messages`);
       const finalRequestId = generateRequestId(customRequestId);
 
       const { selectedModel, reasoningEffort, chatScopeMode, activeReadingThreadId } =
