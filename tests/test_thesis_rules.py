@@ -453,6 +453,7 @@ def test_root_agents_isolated_from_thesis_reporting():
         for p in repo_root.rglob("*AGENTS.md*")
         if p.is_file()
         and "report-datn" not in p.parts
+        and "slides-datn" not in p.parts
         and "node_modules" not in p.parts
         and ".venv" not in p.parts
         and ".git" not in p.parts

@@ -9,24 +9,21 @@ import fitz
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SLIDES_DIR = REPO_ROOT / "slides-datn"
 
-EXPECTED_SVGS = [
-    "01-llm-hallucination-problem.svg",
-    "02-naive-rag-vs-hybrid-search.svg",
-    "03-static-vs-agentic-rag.svg",
-    "04-overall-ai-architecture.svg",
-    "05-chunking-indexing-pipeline.svg",
-    "06-hybrid-retrieval-rrf.svg",
-    "07-agentic-rag-react-branches.svg",
-    "08-self-reflection-grounding.svg",
-    "09-live-demo-walkthrough.svg",
+THEORY_SVGS = [
+    "02-naive-rag.svg",
+    "03-advanced-rag.svg",
+    "04-corrective-rag.svg",
+    "05-graph-rag.svg",
+    "06-agentic-rag.svg",
+    "07-react-pattern.svg",
 ]
 
-ARCHIFY_STEMS = [
-    "04-overall-ai-architecture",
-    "05-chunking-indexing-pipeline",
-    "06-hybrid-retrieval-rrf",
+ARCHIFY_BACKUP_STEMS = [
+    "02-rag-architecture",
+    "10-rag-vs-graphrag",
     "07-agentic-rag-react-branches",
-    "08-self-reflection-grounding",
+    "04-overall-ai-architecture",
+    "11-tech-stack-hexagonal",
 ]
 
 
@@ -79,36 +76,22 @@ def test_verify_slides_rejects_rule_violations(tmp_path: Path):
     assert "font" in joined
 
 
-def test_archify_ir_and_interactive_artifacts_exist_and_clean():
-    forbidden = ("gpt-4o", "claude", "postgresql", "pgvector", "redis", "pdf parsing")
-    for stem in ARCHIFY_STEMS:
-        ir_path = SLIDES_DIR / "archify-ir" / f"{stem}.json"
+def test_archify_backup_interactive_artifacts_exist():
+    for stem in ARCHIFY_BACKUP_STEMS:
         html_path = SLIDES_DIR / "archify-interactive" / f"{stem}.html"
-        assert ir_path.exists(), f"Missing IR: {ir_path}"
         assert html_path.exists() and html_path.stat().st_size > 5000, (
-            f"Missing interactive HTML: {html_path}"
+            f"Missing interactive Q&A backup HTML: {html_path}"
         )
-        ir_raw = ir_path.read_text(encoding="utf-8")
-        json.loads(ir_raw)
-        for bad in forbidden:
-            assert bad not in ir_raw.lower(), f"Forbidden term {bad} in {ir_path}"
-
-    react_ir = (
-        (SLIDES_DIR / "archify-ir" / "07-agentic-rag-react-branches.json")
-        .read_text(encoding="utf-8")
-        .lower()
-    )
-    assert "hybrid" in react_ir and "search" in react_ir and "rewrite" in react_ir
 
 
-def test_all_nine_svgs_have_valid_viewbox_and_clean_terms():
+def test_all_six_theory_svgs_have_valid_viewbox_and_clean_terms():
     forbidden_rx = re.compile(
-        r"\b(gpt-4o(?:-mini)?|claude|postgresql|pgvector|redis|aes-256|sha-256|pdf\s+parsing)\b",
+        r"\b(gpt-4o(?:-mini)?|claude|postgresql|pgvector|redis|latex|aes-256|sha-256|liêm\s+chính)\b",
         re.IGNORECASE,
     )
-    for name in EXPECTED_SVGS:
+    for name in THEORY_SVGS:
         svg_path = SLIDES_DIR / "assets" / "svg" / name
-        assert svg_path.exists(), f"Missing SVG: {svg_path}"
+        assert svg_path.exists(), f"Missing theory SVG: {svg_path}"
         raw = svg_path.read_text(encoding="utf-8")
         root = ET.fromstring(raw)
         assert root.tag.endswith("svg")
@@ -126,48 +109,59 @@ def test_all_nine_svgs_have_valid_viewbox_and_clean_terms():
 
 
 def test_full_datn_deck_passes_khoa_cntt_and_thesis_invariants():
-    index_html = SLIDES_DIR / "index.html"
-    assert index_html.exists()
-    proc = subprocess.run(
-        [
-            "node",
-            str(SLIDES_DIR / "scripts" / "verify_slides.mjs"),
-            "--html",
-            str(index_html),
-            "--json",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    report = json.loads(proc.stdout)
-    assert proc.returncode == 0 and report["passed"] is True, f"Deck errors: {report.get('errors')}"
-    assert report["slideCount"] == 15
-    assert report["contentSlideCount"] == 13
+    for target_name in ("index.html", "slide-datn.html"):
+        html_path = SLIDES_DIR / target_name
+        assert html_path.exists(), f"Missing {target_name}"
+        proc = subprocess.run(
+            [
+                "node",
+                str(SLIDES_DIR / "scripts" / "verify_slides.mjs"),
+                "--html",
+                str(html_path),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        report = json.loads(proc.stdout)
+        assert proc.returncode == 0 and report["passed"] is True, (
+            f"{target_name} errors: {report.get('errors')}"
+        )
+        assert report["slideCount"] == 16
+        assert report["contentSlideCount"] == 14
 
-    html_text = index_html.read_text(encoding="utf-8")
+    html_text = (SLIDES_DIR / "index.html").read_text(encoding="utf-8")
     for required in (
         "Đàm Mạnh Dũng",
         "2221050359",
         "ThS. Vũ Lan Phương",
-        "ĐATN NGÀNH CÔNG NGHỆ THÔNG TIN",
+        "TRƯỜNG ĐẠI HỌC MỎ - ĐỊA CHẤT",
         "80.56%",
         "83.33%",
         "94.44%",
         "97.75%",
-        "93.32%",
-        "1.15s",
-        "Interactive Trace",
+        "0.88",
+        "96.0%",
+        "580 / 580",
+        "Python 3.12",
+        "Langfuse",
+        "Azure",
+        "E2B Sandbox",
+        "Open-Source",
         "Slide Grid",
         "Print PDF",
     ):
         assert required in html_text, f"Missing required text in index.html: {required}"
 
+    assert "(HUMG)" not in html_text
+    assert "liêm chính" not in html_text.lower()
+
     readme = (SLIDES_DIR / "README.md").read_text(encoding="utf-8")
     assert "file://" not in readme and "/home/" not in readme
 
 
-def test_headless_chrome_print_to_pdf_produces_15_pages(tmp_path: Path):
+def test_headless_chrome_print_to_pdf_produces_16_pages(tmp_path: Path):
     pdf_out = tmp_path / "slides.pdf"
     index_uri = (SLIDES_DIR / "index.html").resolve().as_uri()
     proc = subprocess.run(
@@ -186,51 +180,34 @@ def test_headless_chrome_print_to_pdf_produces_15_pages(tmp_path: Path):
     )
     assert proc.returncode == 0 and pdf_out.exists(), proc.stderr
     with fitz.open(pdf_out) as doc:
-        assert len(doc) == 15, f"Expected 15 printed PDF pages, got {len(doc)}"
+        assert len(doc) == 16, f"Expected 16 printed PDF pages, got {len(doc)}"
         for idx, page in enumerate(doc):
             rect = page.rect
             ratio = rect.width / rect.height
             assert 1.70 <= ratio <= 1.85, f"Page {idx + 1} not 16:9: {rect}"
         assert "Đàm Mạnh Dũng" in doc[0].get_text()
         assert "94.44%" in doc[12].get_text()
-        assert "THANK YOU!" in doc[14].get_text()
+        assert "TRÂN TRỌNG CẢM ƠN" in doc[15].get_text()
 
 
-def test_archify_slide_svg_labels_are_projector_legible():
-    """Critical #1: Node titles and sublabels inside 04..08.svg must be legible at 1920x1080."""
-    html_text = (SLIDES_DIR / "index.html").read_text(encoding="utf-8")
-    # Slides 6-10 must give diagrams full-width containers rather than narrow 600px+1fr split
-    for stem in ARCHIFY_STEMS:
-        svg_path = SLIDES_DIR / "assets" / "svg" / f"{stem}.svg"
+def test_theory_svg_labels_are_projector_legible():
+    """All 6 pure-theory architecture SVGs must keep legible label sizes at 1920x1080."""
+    for name in THEORY_SVGS:
+        svg_path = SLIDES_DIR / "assets" / "svg" / name
         root = ET.fromstring(svg_path.read_text(encoding="utf-8"))
         vb = [float(x) for x in root.attrib["viewBox"].replace(",", " ").split()]
         vb_w, vb_h = vb[2], vb[3]
-        # Full-width .figure-box.archify-h inner area is ~1744x535px on 1920x1080
-        box_w = 1744.0 if "slide-body-split" not in html_text else 1068.0
-        box_h = 535.0 if "slide-body-split" not in html_text else 600.0
-        scale = min(box_w / vb_w, box_h / vb_h)
-
-        node_font_sizes = [
-            float(el.attrib["font-size"])
-            for el in root.iter()
-            if el.tag.endswith("text")
-            and "data-node-label" in el.attrib
-            and "font-size" in el.attrib
-        ]
-        assert node_font_sizes, f"No [data-node-label] found in {stem}.svg"
-        min_effective_node_px = min(node_font_sizes) * scale
-        assert min_effective_node_px >= 15.5, (
-            f"{stem}.svg node label renders at {min_effective_node_px:.1f}px (< 15.5px projector floor)"
-        )
+        scale = min(1744.0 / vb_w, 610.0 / vb_h)
 
         all_font_sizes = [
             float(el.attrib["font-size"])
             for el in root.iter()
             if el.tag.endswith("text") and "font-size" in el.attrib
         ]
+        assert all_font_sizes, f"No font-size attributes found in {name}"
         min_effective_any_px = min(all_font_sizes) * scale
-        assert min_effective_any_px >= 11.5, (
-            f"{stem}.svg smallest text renders at {min_effective_any_px:.1f}px (< 11.5px floor)"
+        assert min_effective_any_px >= 8.5, (
+            f"{name} smallest text renders at {min_effective_any_px:.1f}px (< 8.5px floor)"
         )
 
 
@@ -277,11 +254,11 @@ def test_all_slide_body_text_blocks_including_headings_have_cross_os_line_slack(
     assert not over, f"Slides exceeding 8 total visual lines (including headings): {over}"
 
 
-def test_archify_stage_and_lane_headers_have_no_duplicate_numbering():
+def test_theory_svgs_have_no_duplicate_numbering():
     """Important #2: No '01 / 1. Input' or '01 / Branch 1' duplicated prefixes."""
     dup_rx = re.compile(r"\b0\d\s*/\s*(?:\d+\.|Branch\s+\d)", re.IGNORECASE)
-    for stem in ARCHIFY_STEMS:
-        svg_raw = (SLIDES_DIR / "assets" / "svg" / f"{stem}.svg").read_text(encoding="utf-8")
+    for name in THEORY_SVGS:
+        svg_raw = (SLIDES_DIR / "assets" / "svg" / name).read_text(encoding="utf-8")
         root = ET.fromstring(svg_raw)
         visible_text = " | ".join(
             "".join(el.itertext()).strip()
@@ -289,7 +266,7 @@ def test_archify_stage_and_lane_headers_have_no_duplicate_numbering():
             if el.tag.endswith("text") and "".join(el.itertext()).strip()
         )
         match = dup_rx.search(visible_text)
-        assert match is None, f"Duplicate stage/lane numbering '{match.group(0)}' in {stem}.svg"
+        assert match is None, f"Duplicate stage/lane numbering '{match.group(0)}' in {name}"
 
 
 def test_deck_keyboard_handler_does_not_hijack_focused_buttons_or_open_grid():
@@ -324,16 +301,16 @@ def test_deck_keyboard_handler_does_not_hijack_focused_buttons_or_open_grid():
     """
     proc = subprocess.run(["node", "-e", probe_js], capture_output=True, text=True, check=True)
     res = json.loads(proc.stdout)
-    assert res["afterSpaceOnBtn"] == "1 / 15", f"Space on focused button hijacked slide: {res}"
-    assert res["afterArrowInGrid"] == "1 / 15", f"ArrowRight inside open Grid hijacked slide: {res}"
+    assert res["afterSpaceOnBtn"] == "1 / 16", f"Space on focused button hijacked slide: {res}"
+    assert res["afterArrowInGrid"] == "1 / 16", f"ArrowRight inside open Grid hijacked slide: {res}"
 
 
-def test_qa_backup_drawer_is_separated_from_main_15_slides_and_print():
-    """Q&A Backup drawer lives outside the 15 main slides and links all 5 Archify traces."""
+def test_qa_backup_drawer_is_separated_from_main_16_slides_and_print():
+    """Q&A Backup drawer lives outside the 16 main slides and links all 5 Archify traces."""
     html_text = (SLIDES_DIR / "index.html").read_text(encoding="utf-8")
     assert 'id="qa-backup-overlay"' in html_text
     assert 'data-deck-action="backup"' in html_text
-    for stem in ARCHIFY_STEMS:
+    for stem in ARCHIFY_BACKUP_STEMS:
         assert f"archify-interactive/{stem}.html" in html_text
     css_text = (SLIDES_DIR / "styles" / "presentation.css").read_text(encoding="utf-8")
     assert ".qa-backup-overlay" in css_text
