@@ -37,6 +37,8 @@
     <rect x="26" y="12" width="1268" height="164" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
     <g transform="translate(44, 27) scale(0.95)"><path d="M 20 11 A 8 8 0 0 0 6.3 5.3 L 4 8" class="ic"/><path d="M 4 4 V 8 H 8" class="ic"/><path d="M 4 13 A 8 8 0 0 0 17.7 18.7 L 20 16" class="ic"/><path d="M 20 20 V 16 H 16" class="ic"/></g>
     <text x="76" y="45" class="f-zone" font-size="19.5">Indexing Phase — Unified Knowledge Construction</text>
+    <rect x="1125.4" y="25" width="152.6" height="24" rx="12" fill="#0F294A"/>
+       <text x="1201.7" y="41" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="11.2" letter-spacing="0.4" fill="#FFFFFF">UNIFIED SYNTHESIS</text>
   </g>
   
   <g class="arch-node" data-steps="1">
@@ -52,7 +54,8 @@
     <g transform="translate(364, 102)"><circle cx="6" cy="6" r="3" class="ic"/><circle cx="6" cy="18" r="3" class="ic"/><line x1="20" y1="4" x2="8.12" y2="15.88" class="ic"/><line x1="14.47" y1="14.48" x2="20" y2="20" class="ic"/><line x1="8.12" y1="8.12" x2="12" y2="12" class="ic"/></g>
     <text x="491" y="109" text-anchor="middle" class="f-node" font-size="18.2">Parsing &amp; Chunking</text>
          <text x="491" y="131" text-anchor="middle" class="f-sub" font-size="15.2">2-Col · 2D Bbox</text>
-    
+    <rect x="504" y="59" width="86" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="547" y="73.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ 2D BBOX</text>
   </g>
   
   <g class="arch-node" data-steps="3">
@@ -102,6 +105,7 @@
     <rect x="26" y="222" width="1268" height="386" rx="14" fill="#F3EEFF" stroke="#A78BFA" stroke-width="1.8"/>
     <g transform="translate(44, 237) scale(0.95)"><path d="M 9.5 4 A 3.5 3.5 0 0 0 6 7.5 A 3 3 0 0 0 4.5 13 A 3.5 3.5 0 0 0 8 19 H 11 V 4 Z" class="ic"/><path d="M 14.5 4 A 3.5 3.5 0 0 1 18 7.5 A 3 3 0 0 1 19.5 13 A 3.5 3.5 0 0 1 16 19 H 13 V 4 Z" class="ic"/></g>
     <text x="76" y="255" class="f-zone" font-size="19.5">Query Phase — Agentic RAG &amp; ReAct Orchestration</text>
+    
   </g>
 
   
@@ -189,6 +193,7 @@
     <polygon class="node-card" points="962,358 1056,424 962,490 868,424" fill="#FFFFFF" stroke="#D97706" stroke-width="2.2" stroke-linejoin="round" filter="url(#cardShadow-verischolar)"/>
     <text x="962" y="420" text-anchor="middle" class="f-node" font-size="17">CRAG Evaluator</text>
     <text x="962" y="441" text-anchor="middle" class="f-sub" font-size="14">Sufficient?</text>
+    
   </g>
 
   <!-- Tools -> CRAG Diamond -->

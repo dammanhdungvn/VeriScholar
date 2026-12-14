@@ -31,11 +31,11 @@ Từ thực tế đó nổi lên **3 Pain Points cốt lõi**:
 3. **Khoảng trống từ "Đọc" sang "Viết bài báo":** Môi trường LaTeX như Overleaf tách biệt hoàn toàn với kho bài báo đã đọc, gây sai lệch trích dẫn BibTeX và tốn nhiều thời gian sửa lỗi biên dịch.
 
 *[Slide 4 — Mục tiêu & Luồng giải pháp VeriScholar]*  
-Để giải quyết triệt để thực trạng trên, **VeriScholar** hợp nhất toàn bộ vòng đời nghiên cứu tại VinUni thành một **luồng khép kín 4 không gian** vận hành trên cùng một **Unified Knowledge Core** (`PostgreSQL 16 + pgvector + Knowledge Graph`):
-1. **01 · Discovery & Deep Reading:** Tìm bài báo đa nguồn; đọc PDF 2 cột cùng Socratic AI và đối chiếu trực tiếp bằng khung tọa độ **2D Bounding Box**.
-2. **02 · Knowledge Graph (GraphRAG):** Tự động trích xuất mạng thực thể (*Paper, Method, Dataset, Metric*), đối sánh liên bài và mở rộng tìm kiếm arXiv qua CRAG.
+Để giải quyết triệt để thực trạng trên, **VeriScholar** hợp nhất toàn bộ vòng đời nghiên cứu tại VinUni thành một **luồng khép kín 4 không gian** vận hành trên cùng một **Unified Knowledge Store** (`Vector · BM25 · Knowledge Graph`):
+1. **01 · Discovery & Deep Reading:** Tìm bài báo đa nguồn; đọc PDF 2 cột cùng Socratic AI và đối chiếu trực tiếp bằng khung tọa độ **2D Bbox**.
+2. **02 · Knowledge Graph (GraphRAG):** Tự động trích xuất mạng thực thể (*Paper, Method, Dataset, Metric*), đối sánh liên bài và mở rộng tìm kiếm nguồn ngoài qua CRAG.
 3. **03 · Notes & Study Studio:** Lưu ghi chú gắn nguồn gốc và tổng hợp *Study Guide*, *Literature Matrix*, phân tích công thức chuyên sâu bằng **Dual-Layer RAG**.
-4. **04 · Agentic LaTeX Studio:** AI kế thừa trực tiếp kho tri thức đã đọc để soạn bản thảo, đồng bộ BibTeX và tự sửa lỗi biên dịch trong MicroVM Sandbox.
+4. **04 · Agentic LaTeX Studio:** AI kế thừa trực tiếp kho tri thức đã đọc để soạn bản thảo, đồng bộ BibTeX và tự sửa lỗi biên dịch trong Sandbox.
 
 ---
 
@@ -97,8 +97,8 @@ Thực nghiệm đối chứng (*Ablation Study*) trên **36 truy vấn học th
 
 *[Slide 15 — Hạn chế kỹ thuật hiện tại]*  
 Đánh giá khách quan hệ thống qua 4 khía cạnh kỹ thuật:
-1. **Kiểm thử tải (Load):** Mới đánh giá trên bộ truy vấn chuẩn và nhóm nhỏ; chưa stress-test chịu tải đa người dùng đồng thời.
-2. **Chỉ mục Vector Index:** Đang phân lập theo từng tài khoản, chưa tái sử dụng embedding khi nhiều người dùng cùng đọc một bài báo.
+1. **Kiểm thử tải (Load):** Mới đánh giá trên 36 truy vấn chuẩn và quy mô nhỏ; chưa đo hiệu năng khi nhiều người dùng truy cập đồng thời.
+2. **Vector Index:** Đang phân lập theo từng tài khoản, chưa tái sử dụng embedding khi nhiều người dùng cùng đọc một bài báo.
 3. **Tự chủ hạ tầng AI:** Quá trình suy luận LLM và biên dịch E2B Sandbox còn phụ thuộc Cloud API, phát sinh chi phí token và đòi hỏi mạng ngoài.
 4. **Định dạng PDF đầu vào:** Bộ tách bố cục 2 cột tối ưu cho native PDF số hóa, chưa tích hợp mô-đun OCR cho tài liệu bản quét ảnh.
 

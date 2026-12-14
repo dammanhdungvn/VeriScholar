@@ -36,6 +36,8 @@
     <rect x="26" y="16" width="1268" height="252" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
     <g transform="translate(44, 31) scale(0.95)"><polygon points="12,3 21,8 12,13 3,8" class="ic"/><path d="M 3 13 L 12 18 L 21 13" class="ic"/></g>
     <text x="76" y="49" class="f-zone" font-size="19.5">Indexing Phase — Knowledge Graph Construction</text>
+    <rect x="1109.8" y="29" width="168.2" height="24" rx="12" fill="#047857"/>
+       <text x="1193.9" y="45" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="11.2" letter-spacing="0.4" fill="#FFFFFF">EXTENDS 2-PHASE RAG</text>
   </g>
   
   <g class="arch-node" data-steps="1">
@@ -51,12 +53,15 @@
     <g transform="translate(298, 148)"><path d="M 12 2 L 14.5 9.5 L 22 12 L 14.5 14.5 L 12 22 L 9.5 14.5 L 2 12 L 9.5 9.5 Z" class="ic"/></g>
     <text x="409" y="155" text-anchor="middle" class="f-node" font-size="16.8">Entity Extraction</text>
          <text x="409" y="177" text-anchor="middle" class="f-sub" font-size="14">Entities &amp; Relations</text>
-    
+    <rect x="422" y="103" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="457" y="117.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
   </g>
 
   <!-- REAL MINI KNOWLEDGE GRAPH BOX (Inspired by X Card 06!) -->
   <rect x="534" y="62" width="460" height="190" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
   <text x="554" y="88" class="f-zone" font-size="16.5" fill="#065F46">Knowledge Graph (Entities, Relations &amp; Clusters)</text>
+  <rect x="916" y="51" width="70" height="21" rx="10.5" fill="#0F172A"/>
+  <text x="951" y="65.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
 
   <!-- Community dashed cluster boundary -->
   <rect x="552" y="98" width="328" height="142" rx="16" fill="#D1FAE5" fill-opacity="0.35" stroke="#10B981" stroke-width="1.5" stroke-dasharray="6 5"/>
@@ -107,7 +112,8 @@
     <g transform="translate(1060, 148)"><rect x="4" y="2" width="16" height="20" rx="2" class="ic"/><line x1="8" y1="8" x2="16" y2="8" class="ic"/><line x1="8" y1="12" x2="16" y2="12" class="ic"/><line x1="8" y1="16" x2="12" y2="16" class="ic"/></g>
     <text x="1176" y="155" text-anchor="middle" class="f-node" font-size="18.2">Summaries</text>
          <text x="1176" y="177" text-anchor="middle" class="f-sub" font-size="15.2">Community Reports</text>
-    
+    <rect x="1194" y="103" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="1229" y="117.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
   </g>
 
   
@@ -132,6 +138,7 @@
     <rect x="26" y="306" width="1268" height="298" rx="14" fill="#F3EEFF" stroke="#A78BFA" stroke-width="1.8"/>
     <g transform="translate(44, 321) scale(0.95)"><path d="M 4 5 H 20 V 16 H 9 L 4 20 Z" class="ic"/></g>
     <text x="76" y="339" class="f-zone" font-size="19.5">Query Phase — Graph Retrieval &amp; Synthesis</text>
+    
   </g>
   
   <g class="arch-node" data-steps="6,11">
@@ -147,7 +154,8 @@
     <g transform="translate(358, 418)"><circle cx="10.5" cy="10.5" r="6.5" class="ic"/><line x1="15.5" y1="15.5" x2="21" y2="21" class="ic"/></g>
     <text x="488" y="425" text-anchor="middle" class="f-node" font-size="18.2">Graph Retrieval</text>
          <text x="488" y="447" text-anchor="middle" class="f-sub" font-size="15.2">Subgraph + Summaries</text>
-    
+    <rect x="520" y="373" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="555" y="387.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
   </g>
   
   <g class="arch-node" data-steps="9">

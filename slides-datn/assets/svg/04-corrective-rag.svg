@@ -36,6 +36,8 @@
     <rect x="26" y="16" width="1268" height="588" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.8"/>
     <g transform="translate(44, 31) scale(0.95)"><path d="M 4 16 A 8 8 0 1 1 20 16" class="ic"/><line x1="12" y1="16" x2="16.5" y2="10.5" class="ic"/><circle cx="12" cy="16" r="1.5" class="ic"/></g>
     <text x="76" y="49" class="f-zone" font-size="19.5">Corrective RAG (CRAG) — Relevance Evaluation &amp; Context Correction</text>
+    <rect x="1102" y="29" width="176" height="24" rx="12" fill="#1D4ED8"/>
+       <text x="1190" y="45" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="11.2" letter-spacing="0.4" fill="#FFFFFF">EXTENDS RAG PIPELINE</text>
   </g>
 
   <!-- Left Retrieval Chain -->
@@ -62,6 +64,8 @@
     <polygon class="node-card" points="546,234 640,306 546,378 452,306" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.2" stroke-linejoin="round" filter="url(#cardShadow-crag)"/>
     <text x="546" y="302" text-anchor="middle" class="f-node" font-size="17">Retrieval</text>
     <text x="546" y="323" text-anchor="middle" class="f-sub" font-size="14">Evaluator</text>
+    <rect x="511" y="219" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="546" y="233.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
   </g>
 
   
@@ -76,6 +80,8 @@
   </g>
 
   <!-- 3 COLOR-CODED CORRECTION BRANCHES (Green / Amber / Red) -->
+  <rect x="726" y="54" width="212" height="21" rx="10.5" fill="#0F172A"/>
+  <text x="832" y="68.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED · 3-WAY CORRECTION</text>
   <!-- Branch 1: CORRECT (Green) -->
   <rect x="698" y="84" width="268" height="128" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
   <rect x="716" y="96" width="110" height="24" rx="12" fill="#10B981"/>

@@ -74,13 +74,19 @@ const ICONS = {
   gauge: `<path d="M 4 16 A 8 8 0 1 1 20 16" class="ic"/><line x1="12" y1="16" x2="16.5" y2="10.5" class="ic"/><circle cx="12" cy="16" r="1.5" class="ic"/>`,
 };
 
-function zone(x, y, w, h, fill, stroke, iconKey, label, phaseSteps = "") {
+function zone(x, y, w, h, fill, stroke, iconKey, label, phaseSteps = "", badge = "", badgeBg = "#0F294A") {
   const phaseAttr = phaseSteps ? ` class="arch-zone" data-phase-steps="${phaseSteps}"` : "";
+  const bw = badge ? Math.max(82, badge.length * 7.8 + 20) : 0;
+  const badgeSvg = badge
+    ? `<rect x="${x + w - bw - 16}" y="${y + 13}" width="${bw}" height="24" rx="12" fill="${badgeBg}"/>
+       <text x="${x + w - bw / 2 - 16}" y="${y + 29}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="11.2" letter-spacing="0.4" fill="#FFFFFF">${badge}</text>`
+    : "";
   return `
   <g${phaseAttr}>
     <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>
     <g transform="translate(${x + 18}, ${y + 15}) scale(0.95)">${ICONS[iconKey]}</g>
     <text x="${x + 50}" y="${y + 33}" class="f-zone" font-size="19.5">${label}</text>
+    ${badgeSvg}
   </g>`;
 }
 
@@ -109,13 +115,19 @@ function makeHelpers(p) {
   </g>`;
   }
 
-  function diamond(cx, cy, rx, ry, stroke, line1, line2 = "", steps = "") {
+  function diamond(cx, cy, rx, ry, stroke, line1, line2 = "", steps = "", badge = "") {
     const pts = `${cx},${cy - ry} ${cx + rx},${cy} ${cx},${cy + ry} ${cx - rx},${cy}`;
+    const bw = badge ? badge.length * 8.0 + 14 : 0;
+    const badgeSvg = badge
+      ? `<rect x="${cx - bw / 2}" y="${cy - ry - 15}" width="${bw}" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="${cx}" y="${cy - ry - 0.5}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">${badge}</text>`
+      : "";
     return `
   <g class="arch-node" data-steps="${steps}">
     <polygon class="node-card" points="${pts}" fill="#FFFFFF" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round" filter="url(#cardShadow-${p})"/>
     <text x="${cx}" y="${cy - 4}" text-anchor="middle" class="f-node" font-size="17">${line1}</text>
     ${line2 ? `<text x="${cx}" y="${cy + 17}" text-anchor="middle" class="f-sub" font-size="14">${line2}</text>` : ""}
+    ${badgeSvg}
   </g>`;
   }
 
@@ -150,7 +162,7 @@ const svgNaive = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${makeDefs("naive")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 946, 200, "#EBF5FF", "#60A5FA", "refresh", "Indexing Phase — Offline Document Indexing", "1,2,3,4")}
+  ${zone(26, 16, 946, 200, "#EBF5FF", "#60A5FA", "refresh", "Indexing Phase — Offline Document Indexing", "1,2,3,4", "BASELINE", "#0F294A")}
   ${nH.node(50, 84, 224, 92, "#60A5FA", "doc", "Source Documents", "Raw PDF Files", "", "1")}
   ${nH.node(354, 84, 232, 92, "#60A5FA", "scissors", "Chunking", "Text Chunks", "", "2")}
   ${nH.node(672, 84, 276, 92, "#60A5FA", "binary", "Embedding Model", "Text → Dense Vector", "", "3")}
@@ -210,7 +222,7 @@ const svgAdvanced = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 6
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
   <!-- Outer clean container -->
-  ${zone(26, 16, 1268, 588, "#F8FAFC", "#CBD5E1", "layers", "Advanced RAG — Hybrid Retrieval, Rank Fusion &amp; Reranking")}
+  ${zone(26, 16, 1268, 588, "#F8FAFC", "#CBD5E1", "layers", "Advanced RAG — Hybrid Retrieval, Rank Fusion &amp; Reranking", "", "EXTENDS NAIVE RAG", "#1D4ED8")}
 
   <!-- Left: User Query -->
   ${aH.node(54, 224, 172, 96, "#7C3AED", "user", "User Query", "Input Question", "", "1,9")}
@@ -218,14 +230,14 @@ const svgAdvanced = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 6
   <!-- TOP PARALLEL BRANCH: SEMANTIC SEARCH (BLUE) -->
   <rect x="278" y="76" width="496" height="174" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
   <text x="300" y="106" class="f-zone" font-size="16.5" fill="#1D4ED8">SEMANTIC SEARCH (DENSE)</text>
-  ${aH.node(296, 128, 212, 92, "#2563EB", "binary", "Query Embedding", "Dense Vector", "+ ADDED", "2")}
+  ${aH.node(296, 128, 212, 92, "#2563EB", "binary", "Query Embedding", "Dense Vector", "", "2")}
   ${aH.node(550, 128, 204, 92, "#2563EB", "db", "Vector Store", "Dense Index", "", "3")}
 
   <!-- BOTTOM PARALLEL BRANCH: KEYWORD SEARCH (TEAL) -->
   <rect x="278" y="294" width="496" height="174" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
   <text x="300" y="324" class="f-zone" font-size="16.5" fill="#047857">KEYWORD SEARCH (SPARSE)</text>
   ${aH.node(296, 346, 212, 92, "#0D9488", "search", "BM25 Search", "Lexical Match", "+ ADDED", "2")}
-  ${aH.node(550, 346, 204, 92, "#0D9488", "layers", "Inverted Index", "Lexical Index", "", "3")}
+  ${aH.node(550, 346, 204, 92, "#0D9488", "layers", "Inverted Index", "Lexical Index", "+ ADDED", "3")}
 
   <!-- Split User Query into BOTH parallel branches (Step 1) -->
   ${aH.flowEdge("M 226 256 H 254 V 174 H 292", "blue", false, "1")}
@@ -274,19 +286,21 @@ const svgCrag = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" 
   ${makeDefs("crag")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 588, "#F8FAFC", "#CBD5E1", "gauge", "Corrective RAG (CRAG) — Relevance Evaluation &amp; Context Correction")}
+  ${zone(26, 16, 1268, 588, "#F8FAFC", "#CBD5E1", "gauge", "Corrective RAG (CRAG) — Relevance Evaluation &amp; Context Correction", "", "EXTENDS RAG PIPELINE", "#1D4ED8")}
 
   <!-- Left Retrieval Chain -->
   ${cH.node(48, 260, 164, 92, "#7C3AED", "user", "User Query", "Input Question", "", "1")}
   ${cH.node(248, 260, 178, 92, "#60A5FA", "search", "Retriever", "Top-K Chunks", "", "2")}
 
   <!-- Center-Left Decision Diamond: Retrieval Evaluator -->
-  ${cH.diamond(546, 306, 94, 72, "#2563EB", "Retrieval", "Evaluator", "3")}
+  ${cH.diamond(546, 306, 94, 72, "#2563EB", "Retrieval", "Evaluator", "3", "+ ADDED")}
 
   ${cH.flowEdge("M 212 306 H 244", "purp", false, "1")}
   ${cH.flowEdge("M 426 306 H 448", "blue", false, "2")}
 
   <!-- 3 COLOR-CODED CORRECTION BRANCHES (Green / Amber / Red) -->
+  <rect x="726" y="54" width="212" height="21" rx="10.5" fill="#0F172A"/>
+  <text x="832" y="68.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED · 3-WAY CORRECTION</text>
   <!-- Branch 1: CORRECT (Green) -->
   <rect x="698" y="84" width="268" height="128" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
   <rect x="716" y="96" width="110" height="24" rx="12" fill="#10B981"/>
@@ -333,13 +347,15 @@ const svgGraph = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${makeDefs("graph")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 252, "#EBF5FF", "#60A5FA", "layers", "Indexing Phase — Knowledge Graph Construction", "1,2,3,4,5,7")}
+  ${zone(26, 16, 1268, 252, "#EBF5FF", "#60A5FA", "layers", "Indexing Phase — Knowledge Graph Construction", "1,2,3,4,5,7", "EXTENDS 2-PHASE RAG", "#047857")}
   ${gH.node(44, 114, 214, 92, "#60A5FA", "doc", "Source Documents", "Raw PDF Files", "", "1")}
-  ${gH.node(284, 114, 214, 92, "#60A5FA", "spark", "Entity Extraction", "Entities &amp; Relations", "", "2")}
+  ${gH.node(284, 114, 214, 92, "#60A5FA", "spark", "Entity Extraction", "Entities &amp; Relations", "+ ADDED", "2")}
 
   <!-- REAL MINI KNOWLEDGE GRAPH BOX (Inspired by X Card 06!) -->
   <rect x="534" y="62" width="460" height="190" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
   <text x="554" y="88" class="f-zone" font-size="16.5" fill="#065F46">Knowledge Graph (Entities, Relations &amp; Clusters)</text>
+  <rect x="916" y="51" width="70" height="21" rx="10.5" fill="#0F172A"/>
+  <text x="951" y="65.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
 
   <!-- Community dashed cluster boundary -->
   <rect x="552" y="98" width="328" height="142" rx="16" fill="#D1FAE5" fill-opacity="0.35" stroke="#10B981" stroke-width="1.5" stroke-dasharray="6 5"/>
@@ -376,7 +392,7 @@ const svgGraph = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   <text x="698" y="198" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11.8" fill="#047857">reports</text>
 
   <!-- Right of KG: Community Summaries -->
-  ${gH.node(1046, 114, 224, 92, "#34D399", "doc", "Summaries", "Community Reports", "", "5,7")}
+  ${gH.node(1046, 114, 224, 92, "#34D399", "doc", "Summaries", "Community Reports", "+ ADDED", "5,7")}
 
   ${gH.flowEdge("M 258 160 H 280", "blue", false, "1")}
   ${gH.flowEdge("M 498 160 H 530", "teal", false, "2")}
@@ -385,7 +401,7 @@ const svgGraph = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   <!-- Global Query Phase -->
   ${zone(26, 306, 1268, 298, "#F3EEFF", "#A78BFA", "chat", "Query Phase — Graph Retrieval &amp; Synthesis", "6,7,8,9,10,11")}
   ${gH.node(54, 384, 212, 92, "#A78BFA", "user", "User Query", "Input Question", "", "6,11")}
-  ${gH.node(344, 384, 252, 92, "#7C3AED", "search", "Graph Retrieval", "Subgraph + Summaries", "", "8")}
+  ${gH.node(344, 384, 252, 92, "#7C3AED", "search", "Graph Retrieval", "Subgraph + Summaries", "+ ADDED", "8")}
   ${gH.node(684, 384, 244, 92, "#A78BFA", "brain", "LLM", "Answer Generation", "", "9")}
   ${gH.node(1018, 384, 244, 92, "#34D399", "quotes", "Final Answer", "Grounded Response", "", "10")}
 
@@ -410,10 +426,10 @@ const svgAgentic = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 62
   ${makeDefs("agentic")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 588, "#F3EEFF", "#A78BFA", "refresh", "Agentic RAG — Autonomous Planning, Tool Routing &amp; Evidence Verification")}
+  ${zone(26, 16, 1268, 588, "#F3EEFF", "#A78BFA", "refresh", "Agentic RAG — Autonomous Planning, Tool Routing &amp; Evidence Verification", "", "ORCHESTRATES RAG TOOLS", "#6D28D9")}
 
   ${agH.node(48, 232, 182, 96, "#A78BFA", "user", "User Query", "Input Question", "", "1")}
-  ${agH.node(284, 232, 236, 96, "#7C3AED", "brain", "AI Agent", "Planner &amp; Tool Router", "", "2,5")}
+  ${agH.node(284, 232, 236, 96, "#7C3AED", "brain", "AI Agent", "Planner &amp; Tool Router", "+ ADDED", "2,5")}
 
   ${agH.flowEdge("M 230 280 H 280", "purp", false, "1")}
 
@@ -421,14 +437,14 @@ const svgAgentic = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 62
   <text x="598" y="106" class="f-zone" font-size="17" fill="#1E3A8A">Retrieval &amp; Execution Tools</text>
   ${agH.node(596, 128, 278, 86, "#60A5FA", "search", "Advanced RAG", "Vector · BM25 · Reranker", "", "3")}
   ${agH.node(596, 236, 278, 86, "#34D399", "graph", "GraphRAG", "Entity &amp; Global Lookup", "", "3")}
-  ${agH.node(596, 344, 278, 86, "#F59E0B", "wrench", "Execution Tools", "Web Fallback · Sandbox", "", "6")}
+  ${agH.node(596, 344, 278, 86, "#F59E0B", "wrench", "Execution Tools", "Web Fallback · Sandbox", "+ ADDED", "6")}
 
   ${agH.flowEdge("M 520 258 H 550 V 171 H 592", "blue", false, "2")}
   ${agH.flowEdge("M 520 280 H 592", "teal", false, "2")}
   ${agH.flowEdge("M 520 302 H 550 V 387 H 592", "amb", false, "5")}
 
   <!-- STANDARD FLOWCHART DECISION DIAMOND -->
-  ${agH.diamond(1098, 280, 128, 76, "#D97706", "Evidence Evaluator", "Sufficient?", "4,7")}
+  ${agH.diamond(1098, 280, 128, 76, "#D97706", "Evidence Evaluator", "Sufficient?", "4,7", "+ ADDED")}
 
   ${agH.node(978, 434, 240, 92, "#34D399", "check", "Final Answer", "Grounded Response", "", "8")}
 
@@ -454,7 +470,7 @@ const svgReact = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${makeDefs("react")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 588, "#FFFBEB", "#F59E0B", "refresh", "ReAct Pattern — Synergizing Reasoning and Acting")}
+  ${zone(26, 16, 1268, 588, "#FFFBEB", "#F59E0B", "refresh", "ReAct Pattern — Synergizing Reasoning and Acting", "", "INNER LOOP · AI AGENT", "#B45309")}
 
   ${rH.node(56, 236, 196, 100, "#60A5FA", "user", "User Query", "Input Question", "", "1")}
 
@@ -488,9 +504,9 @@ const svgVeriScholar = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
   <!-- PHASE 1: INDEXING PHASE -->
-  ${zone(26, 12, 1268, 164, "#EBF5FF", "#60A5FA", "refresh", "Indexing Phase — Unified Knowledge Construction", "1,2,3,4,7")}
+  ${zone(26, 12, 1268, 164, "#EBF5FF", "#60A5FA", "refresh", "Indexing Phase — Unified Knowledge Construction", "1,2,3,4,7", "UNIFIED SYNTHESIS", "#0F294A")}
   ${vH.node(44, 70, 236, 88, "#60A5FA", "doc", "Source Documents", "Raw PDF Files", "", "1")}
-  ${vH.node(350, 70, 246, 88, "#60A5FA", "scissors", "Parsing &amp; Chunking", "2-Col · 2D Bbox", "", "2")}
+  ${vH.node(350, 70, 246, 88, "#60A5FA", "scissors", "Parsing &amp; Chunking", "2-Col · 2D Bbox", "+ 2D BBOX", "2")}
   ${vH.node(678, 70, 252, 88, "#2563EB", "layers", "Multi-Index Builder", "Dense · Lexical · Entities", "", "3")}
   ${vH.node(1016, 70, 252, 88, "#10B981", "db", "Knowledge Store", "Vector · BM25 · Graph", "", "4,7")}
 

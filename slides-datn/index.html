@@ -18,7 +18,7 @@
           </div>
           <div class="cover-inst">
             <span class="cover-inst-top">TRƯỜNG ĐẠI HỌC MỎ - ĐỊA CHẤT</span>
-            <span class="cover-inst-main">KHOA CÔNG NGHỆ THÔNG TIN · CHUYÊN NGÀNH HỆ THỐNG THÔNG TIN</span>
+            <span class="cover-inst-main">KHOA CÔNG NGHỆ THÔNG TIN</span>
           </div>
           <div class="cover-logo-box">
             <img src="assets/logos/logo_khoa_cntt.png" alt="Logo Khoa CNTT" />
@@ -26,12 +26,11 @@
         </header>
 
         <div class="cover-center">
-          <span class="cover-kicker">BÁO CÁO BẢO VỆ ĐỒ ÁN TỐT NGHIỆP ĐẠI HỌC</span>
+          <span class="cover-kicker">BÁO CÁO ĐỒ ÁN TỐT NGHIỆP</span>
           <h1 class="cover-title">
             Xây dựng nền tảng AI hỗ trợ nghiên cứu và viết bài báo khoa học tại VinUni dựa trên Agentic RAG, truy xuất tri thức học thuật và kiểm chứng trích dẫn
           </h1>
           <div class="cover-accent-line"></div>
-          <p class="cover-subtitle">VeriScholar · Nền tảng AI Hỗ trợ Nghiên cứu &amp; Viết Bài Báo Khoa Học</p>
         </div>
 
         <div class="cover-meta-card">
@@ -54,8 +53,7 @@
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
-            <span class="section-badge">NỘI DUNG TRÌNH BÀY</span>
-            <h2 class="slide-title">Cấu trúc bài báo cáo</h2>
+            <h2 class="slide-title">NỘI DUNG TRÌNH BÀY</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
@@ -195,9 +193,9 @@
               <div class="flow-card-top">
                 <div class="flow-step-tag"><span class="flow-num">01</span> Deep Reading</div>
                 <h3 class="flow-title">Khám phá &amp; Đọc sâu PDF</h3>
-                <p class="flow-desc">Tìm bài báo đa nguồn; đọc PDF 2 cột cùng Socratic AI và đối chiếu trực tiếp bằng khung <strong>2D Bounding Box</strong>.</p>
+                <p class="flow-desc">Tìm bài báo đa nguồn; đọc PDF 2 cột cùng Socratic AI và đối chiếu trực tiếp bằng khung <strong>2D Bbox</strong>.</p>
               </div>
-              <div class="flow-tech-pill">Hybrid RAG · 2D Bbox</div>
+              <div class="flow-tech-pill">Advanced RAG · 2D Bbox</div>
             </div>
 
             <div class="flow-arrow">→</div>
@@ -206,7 +204,7 @@
               <div class="flow-card-top">
                 <div class="flow-step-tag"><span class="flow-num">02</span> GraphRAG</div>
                 <h3 class="flow-title">Đồ thị Tri thức Học thuật</h3>
-                <p class="flow-desc">Trích xuất mạng thực thể (Paper, Method, Dataset, Metric), đối sánh liên bài và tìm bổ sung trên arXiv qua CRAG.</p>
+                <p class="flow-desc">Trích xuất mạng thực thể (Paper, Method, Dataset, Metric), đối sánh liên bài và mở rộng tìm kiếm ngoài qua CRAG.</p>
               </div>
               <div class="flow-tech-pill">Knowledge Graph · CRAG</div>
             </div>
@@ -230,13 +228,13 @@
                 <h3 class="flow-title">Đồng tác giả LaTeX AI</h3>
                 <p class="flow-desc">Kế thừa trực tiếp kho tài liệu đã nghiên cứu để soạn bản thảo, đồng bộ BibTeX và tự sửa lỗi biên dịch.</p>
               </div>
-              <div class="flow-tech-pill">ReAct Agent · MicroVM</div>
+              <div class="flow-tech-pill">ReAct · Sandbox</div>
             </div>
           </div>
 
           <div class="core-foundation-bar">
-            <span class="core-foundation-badge">Unified Knowledge Core</span>
-            <span class="core-foundation-text">PostgreSQL 16 + pgvector + Knowledge Graph — Bảo toàn ngữ cảnh và trích dẫn xác thực xuyên suốt quy trình.</span>
+            <span class="core-foundation-badge">Unified Knowledge Store</span>
+            <span class="core-foundation-text">Vector · BM25 · Knowledge Graph — Bảo toàn ngữ cảnh và trích dẫn xác thực xuyên suốt quy trình.</span>
           </div>
         </div>
 
@@ -258,6 +256,15 @@
 
         <div class="slide-body">
           <p class="arch-desc">Truy xuất các đoạn văn bản liên quan từ kho tài liệu và đưa vào làm ngữ cảnh để LLM sinh câu trả lời.</p>
+          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
+            <span class="evo-step active">01 Naive RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">02 Advanced RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">03 CRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">04 GraphRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">05 Agentic RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">07 VeriScholar</span>
+          </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="naive"></div>
             <p class="fig-caption">Hình 1: Kiến trúc Naive RAG</p>
@@ -286,6 +293,15 @@
 
         <div class="slide-body">
           <p class="arch-desc">Kết hợp song song tìm kiếm ngữ nghĩa và từ khóa cùng bước sắp xếp lại thứ hạng để truy xuất chính xác cả ý nghĩa lẫn thuật ngữ.</p>
+          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
+            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active">02 Advanced RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">03 CRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">04 GraphRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">05 Agentic RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">07 VeriScholar</span>
+          </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="advanced"></div>
             <p class="fig-caption">Hình 2: Kiến trúc Advanced RAG (Hybrid Search &amp; Reranking)</p>
@@ -314,6 +330,15 @@
 
         <div class="slide-body">
           <p class="arch-desc">Đánh giá độ liên quan của thông tin truy xuất được và hiệu chỉnh ngữ cảnh yếu hoặc sai lệch trước khi sinh câu trả lời.</p>
+          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
+            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active">03 CRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">04 GraphRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">05 Agentic RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">07 VeriScholar</span>
+          </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="crag"></div>
             <p class="fig-caption">Hình 3: Kiến trúc Corrective RAG (CRAG)</p>
@@ -342,6 +367,15 @@
 
         <div class="slide-body">
           <p class="arch-desc">Truy xuất thông tin thông qua mạng lưới thực thể và mối quan hệ liên kết trong một đồ thị tri thức (Knowledge Graph).</p>
+          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
+            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">03 CRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active">04 GraphRAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">05 Agentic RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">07 VeriScholar</span>
+          </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="graph"></div>
             <p class="fig-caption">Hình 4: Kiến trúc GraphRAG</p>
@@ -370,6 +404,15 @@
 
         <div class="slide-body">
           <p class="arch-desc">Sử dụng tác nhân AI tự lập kế hoạch truy xuất, lựa chọn công cụ và thu thập thêm bằng chứng khi cần thiết.</p>
+          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
+            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">03 CRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">04 GraphRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active">05 Agentic RAG</span><span class="evo-arrow">→</span>
+            <span class="evo-step">06 ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">07 VeriScholar</span>
+          </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="agentic"></div>
             <p class="fig-caption">Hình 5: Kiến trúc Agentic RAG</p>
@@ -398,9 +441,18 @@
 
         <div class="slide-body">
           <p class="arch-desc">Kết hợp suy luận tường minh (Reasoning) và thực thi công cụ (Acting) trong một vòng lặp phản hồi liên tục.</p>
+          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
+            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">03 CRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">04 GraphRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">05 Agentic RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active">06 ReAct</span><span class="evo-arrow">→</span>
+            <span class="evo-step">07 VeriScholar</span>
+          </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="react"></div>
-            <p class="fig-caption">Hình 6: Quy trình suy luận ReAct Pattern</p>
+            <p class="fig-caption">Hình 6: Quy trình suy luận ReAct</p>
           </div>
           <div class="tradeoff-bar">
             <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tác vụ đòi hỏi AI tự kiểm chứng kết quả thực tế, gọi công cụ đa bước và tự phục hồi khi gặp lỗi.</span></div>
@@ -426,6 +478,15 @@
 
         <div class="slide-body">
           <p class="arch-desc">Kết hợp đồng bộ Advanced RAG, CRAG, GraphRAG và ReAct trên một kho tri thức thống nhất có kiểm chứng trích dẫn.</p>
+          <div class="evo-bar" aria-label="Mạch kế thừa kiến trúc">
+            <span class="evo-step done">01 Naive RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">02 Advanced RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">03 CRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">04 GraphRAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">05 Agentic RAG</span><span class="evo-arrow done">→</span>
+            <span class="evo-step done">06 ReAct</span><span class="evo-arrow done">→</span>
+            <span class="evo-step active synth">07 VeriScholar</span>
+          </div>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="verischolar"></div>
             <p class="fig-caption">Hình 7: Kiến trúc AI tổng thể hai pha của nền tảng VeriScholar</p>
@@ -752,10 +813,10 @@
                 <tr>
                   <td><div class="limit-aspect"><span class="limit-dot d-red"></span>Kiểm thử tải (Load)</div></td>
                   <td class="limit-issue">Chưa kiểm thử chịu tải đồng thời lớn</td>
-                  <td>Mới đánh giá trên bộ truy vấn chuẩn và nhóm nhỏ; chưa đo kiểm chịu tải đa người dùng đồng thời.</td>
+                  <td>Mới đánh giá trên 36 truy vấn chuẩn và quy mô nhỏ; chưa đo hiệu năng khi nhiều người dùng truy cập đồng thời.</td>
                 </tr>
                 <tr>
-                  <td><div class="limit-aspect"><span class="limit-dot d-orange"></span>Chỉ mục Vector Index</div></td>
+                  <td><div class="limit-aspect"><span class="limit-dot d-orange"></span>Vector Index</div></td>
                   <td class="limit-issue">Lưu chỉ mục riêng theo từng tài khoản</td>
                   <td>Chưa tái sử dụng embedding khi nhiều người dùng cùng đọc một bài báo, làm tăng chi phí lưu trữ.</td>
                 </tr>
@@ -805,7 +866,7 @@
               </div>
               <div class="achieve-card">
                 <h3 class="achieve-title">Pipeline Agentic RAG kiểm chứng</h3>
-                <p class="achieve-desc">Kết hợp đồng bộ <span class="kw-teal">Hybrid RAG</span>, <span class="kw">CRAG</span>, <span class="kw">Knowledge Graph</span> &amp; <span class="kw-teal">ReAct</span> kèm đối chiếu 2D Bbox trên PDF.</p>
+                <p class="achieve-desc">Kết hợp đồng bộ <span class="kw-teal">Advanced RAG</span>, <span class="kw">CRAG</span>, <span class="kw">GraphRAG</span> &amp; <span class="kw-teal">ReAct</span> kèm đối chiếu 2D Bbox trên PDF.</p>
               </div>
               <div class="achieve-card">
                 <h3 class="achieve-title">Bằng chứng thực nghiệm định lượng</h3>
@@ -863,16 +924,6 @@
           <h2 class="thankyou-big">TRÂN TRỌNG CẢM ƠN!</h2>
           <div class="cover-accent-line"></div>
           <p class="thankyou-sub">Em xin chân thành cảm ơn Quý Thầy Cô trong Hội đồng đã lắng nghe!</p>
-        </div>
-
-        <div class="cover-meta-card">
-          <div class="cover-meta-col">
-            <p class="cover-meta-line"><strong>SVTH:</strong> Đàm Mạnh Dũng (2221050359)</p>
-          </div>
-          <div class="cover-meta-divider"></div>
-          <div class="cover-meta-col">
-            <p class="cover-meta-line"><strong>GVHD:</strong> ThS. Vũ Lan Phương</p>
-          </div>
         </div>
 
         <span class="slide-num-pill cover-num">17 / 17</span>

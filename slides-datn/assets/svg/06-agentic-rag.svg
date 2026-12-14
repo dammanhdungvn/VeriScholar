@@ -36,6 +36,8 @@
     <rect x="26" y="16" width="1268" height="588" rx="14" fill="#F3EEFF" stroke="#A78BFA" stroke-width="1.8"/>
     <g transform="translate(44, 31) scale(0.95)"><path d="M 20 11 A 8 8 0 0 0 6.3 5.3 L 4 8" class="ic"/><path d="M 4 4 V 8 H 8" class="ic"/><path d="M 4 13 A 8 8 0 0 0 17.7 18.7 L 20 16" class="ic"/><path d="M 20 20 V 16 H 16" class="ic"/></g>
     <text x="76" y="49" class="f-zone" font-size="19.5">Agentic RAG — Autonomous Planning, Tool Routing &amp; Evidence Verification</text>
+    <rect x="1086.4" y="29" width="191.6" height="24" rx="12" fill="#6D28D9"/>
+       <text x="1182.2" y="45" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="11.2" letter-spacing="0.4" fill="#FFFFFF">ORCHESTRATES RAG TOOLS</text>
   </g>
 
   
@@ -52,7 +54,8 @@
     <g transform="translate(298, 268)"><path d="M 9.5 4 A 3.5 3.5 0 0 0 6 7.5 A 3 3 0 0 0 4.5 13 A 3.5 3.5 0 0 0 8 19 H 11 V 4 Z" class="ic"/><path d="M 14.5 4 A 3.5 3.5 0 0 1 18 7.5 A 3 3 0 0 1 19.5 13 A 3.5 3.5 0 0 1 16 19 H 13 V 4 Z" class="ic"/></g>
     <text x="420" y="275" text-anchor="middle" class="f-node" font-size="18.2">AI Agent</text>
          <text x="420" y="297" text-anchor="middle" class="f-sub" font-size="15.2">Planner &amp; Tool Router</text>
-    
+    <rect x="444" y="221" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="479" y="235.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
   </g>
 
   
@@ -85,7 +88,8 @@
     <g transform="translate(610, 375)"><path d="M 14.7 6.3 A 4.5 4.5 0 0 0 9.6 12.6 L 4 18.2 L 5.8 20 L 11.4 14.4 A 4.5 4.5 0 0 0 17.7 9.3 L 15.2 11.8 L 12.2 8.8 Z" class="ic"/></g>
     <text x="753" y="382" text-anchor="middle" class="f-node" font-size="18.2">Execution Tools</text>
          <text x="753" y="404" text-anchor="middle" class="f-sub" font-size="15.2">Web Fallback · Sandbox</text>
-    
+    <rect x="798" y="333" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="833" y="347.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
   </g>
 
   
@@ -110,6 +114,8 @@
     <polygon class="node-card" points="1098,204 1226,280 1098,356 970,280" fill="#FFFFFF" stroke="#D97706" stroke-width="2.2" stroke-linejoin="round" filter="url(#cardShadow-agentic)"/>
     <text x="1098" y="276" text-anchor="middle" class="f-node" font-size="17">Evidence Evaluator</text>
     <text x="1098" y="297" text-anchor="middle" class="f-sub" font-size="14">Sufficient?</text>
+    <rect x="1063" y="189" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="1098" y="203.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
   </g>
 
   
