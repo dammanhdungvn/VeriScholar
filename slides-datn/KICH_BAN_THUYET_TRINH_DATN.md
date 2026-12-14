@@ -1,8 +1,8 @@
 # Kịch Bản Thuyết Trình Bảo Vệ Đồ Án Tốt Nghiệp (Khớp 16 Slide)
 
 > **Đề tài:** *Xây dựng nền tảng AI hỗ trợ nghiên cứu và viết bài báo khoa học tại VinUni dựa trên Agentic RAG, truy xuất tri thức học thuật và kiểm chứng trích dẫn*  
-> **Sinh viên thực hiện:** Đàm Mạnh Dũng (MSSV: 2221050359 · Lớp: DCCTCT67_09B)  
-> **Giảng viên hướng dẫn:** ThS. Vũ Lan Phương · **Đơn vị:** Khoa Công nghệ Thông tin — Trường Đại học Mỏ - Địa chất  
+> **Sinh viên thực hiện:** Đàm Mạnh Dũng (MSSV: 2221050359 · Lớp: DCCTCT67_09B · Chuyên ngành: Hệ thống thông tin)  
+> **Giảng viên hướng dẫn:** ThS. Vũ Lan Phương · **Bộ môn quản lý:** Bộ môn Hệ thống thông tin và Tri thức — Khoa Công nghệ Thông tin, Trường Đại học Mỏ - Địa chất  
 > **Thời lượng:** ~13 – 14 phút (nhịp nói tự nhiên, câu ngắn gọn, giải thích theo bản chất để hội đồng dễ theo dõi)
 
 ---
@@ -90,10 +90,10 @@ Và để tác nhân Agentic không hành động tùy tiện mà tuân theo m�
 *[Slide 11 — Hình 7: Ngăn xếp công nghệ VeriScholar]*  
 Đưa toàn bộ nền tảng lý thuyết trên vào hệ thống thực tế, em tổ chức **VeriScholar** thành bốn tầng công nghệ tinh gọn:
 
-- **Tầng 1 — Giao diện (Frontend):** xây dựng trên **React 19 & TypeScript**; dùng **PDF.js & KaTeX** để hiển thị bài báo hai cột, tô sáng khung tọa độ 2D Bbox và công thức toán học; kết hợp **D3-Force & SSE** cho đồ thị tri thức tương tác và truyền phản hồi AI thời gian thực.
-- **Tầng 2 — Backend & Điều phối AI:** sử dụng **FastAPI (Python)** bất đồng bộ theo **Kiến trúc Lục giác** để tách sạch lõi nghiệp vụ khỏi hạ tầng; điều phối luồng tác nhân và vòng lặp tự sửa lỗi bằng **LangGraph** trên nền mô hình **OpenAI GPT-6** (mặc định là `gpt-6-luna`).
-- **Tầng 3 — Lưu trữ & Truy xuất:** em hợp nhất toàn bộ dữ liệu quan hệ, chỉ mục vector (`pgvector HNSW`), tìm kiếm từ khóa và Đồ thị Tri thức vào cùng một hệ quản trị **PostgreSQL 16** để đảm bảo giao dịch **ACID** thay vì tách rời nhiều cơ sở dữ liệu dễ lệch trạng thái; kết hợp **Redis** làm bộ nhớ đệm tăng tốc.
-- **Tầng 4 — Hạ tầng, Giám sát & Cloud:** cô lập hoàn toàn quá trình biên dịch LaTeX trong **E2B MicroVM Sandbox** để bảo mật máy chủ; theo dõi luồng gọi AI, token và chất lượng phản hồi thời gian thực bằng **Langfuse**; đóng gói đồng nhất qua **Docker** và triển khai trên **Azure**.
+- **Tầng 1 — Frontend:** xây dựng bằng **React 19 & TypeScript** (`UI Framework · Type-Safe SPA`), **PDF.js & KaTeX** cho kết xuất PDF Canvas & công thức toán, và **D3-Force & SSE** cho trực quan hóa đồ thị và streaming thời gian thực.
+- **Tầng 2 — Backend & AI Engine:** vận hành trên **Python & FastAPI** (`Backend Runtime · Async API`) theo Kiến trúc Lục giác; điều phối tác nhân bằng **LangGraph** (`Agent Orchestration · ReAct`) trên nền mô hình **OpenAI GPT-6** (mặc định `gpt-6-luna`).
+- **Tầng 3 — Data & Storage:** hợp nhất dữ liệu quan hệ, chỉ mục vector (**pgvector HNSW**) và Đồ thị Tri thức trong **PostgreSQL 16** chuẩn ACID kết hợp **Redis** cho In-Memory Caching và Session Store.
+- **Tầng 4 — Infra & Ops:** biên dịch LaTeX cô lập trong **E2B MicroVM** (`Isolated Execution Sandbox`), giám sát luồng AI với **Langfuse** (`LLM Observability & Monitoring`), đóng gói **Docker** và triển khai trên **Azure**.
 
 ---
 

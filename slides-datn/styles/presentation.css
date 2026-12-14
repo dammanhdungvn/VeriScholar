@@ -689,6 +689,12 @@ body {
   padding: 6px;
 }
 
+.tech-chip-icon.dual {
+  width: 84px;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
 .tech-chip-icon img {
   max-width: 40px;
   max-height: 40px;
@@ -696,6 +702,11 @@ body {
   height: auto;
   object-fit: contain;
   border-radius: 6px;
+}
+
+.tech-chip-icon.dual img {
+  max-width: 31px;
+  max-height: 31px;
 }
 
 .tech-chip-glyph {
@@ -834,8 +845,32 @@ body {
   border: 1.5px solid var(--border);
   border-top: 5px solid var(--teal);
   border-radius: 14px;
-  padding: 20px 18px;
+  padding: 16px 18px 18px;
   text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.metric-kpi-label {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.metric-kpi-value {
+  font-size: 36px;
+  font-weight: 900;
+  color: var(--navy);
+  line-height: 1.1;
+}
+
+.metric-kpi-value.teal {
+  color: #0F766E;
 }
 
 .metric-legend {
@@ -889,7 +924,7 @@ body {
 }
 
 .concl-item {
-  font-size: 29px;
+  font-size: 27px;
   line-height: 1.38;
   color: var(--text-body);
   padding-left: 20px;
