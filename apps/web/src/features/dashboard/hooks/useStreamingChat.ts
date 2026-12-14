@@ -134,6 +134,7 @@ export function useStreamingChat({
   const [isGenerating, setIsGenerating] = useState(false);
   const isCancelledRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const messageMutationVersionRef = useRef(0);
 
   const currentAssistantMsgIdRef = useRef<string | null>(null);
   const latestThoughtDurationRef = useRef<number | undefined>(undefined);
@@ -223,6 +224,9 @@ export function useStreamingChat({
         (explicitPrompt ?? inputText).trim() ||
         (images ? "Analyze this uploaded image or formula." : "");
       if (!textToSend || isGenerating) return;
+
+      // Invalidate any in-flight loadExistingSession hydration so a stale empty GET cannot wipe active messages
+      messageMutationVersionRef.current += 1;
 
       if (!feedbackContext) {
         setInputText("");
@@ -699,6 +703,7 @@ export function useStreamingChat({
   );
 
   const resetChat = useCallback(async () => {
+    messageMutationVersionRef.current += 1;
     stopGeneration();
     setMessages([]);
     if (activeSessionId) {
@@ -712,19 +717,26 @@ export function useStreamingChat({
 
   const loadExistingSession = useCallback(
     async (sessionId: string, threadId?: string | null) => {
-      if (isGenerating) return;
+      if (isGenerating || abortControllerRef.current !== null) return;
+      const loadVersion = ++messageMutationVersionRef.current;
       stopGeneration();
       try {
         const response = await sessionsApi.listSessionMessages(
           sessionId,
           threadId ? { thread_id: threadId } : {}
         );
+        if (messageMutationVersionRef.current !== loadVersion || abortControllerRef.current !== null) {
+          return;
+        }
         if (response.data && response.data.length > 0) {
           setMessages(mapSessionTurnsToChatMessages(response.data));
           return;
         }
       } catch {
         // Fallback to empty if offline/not found
+      }
+      if (messageMutationVersionRef.current !== loadVersion || abortControllerRef.current !== null) {
+        return;
       }
       setMessages([]);
     },
@@ -746,6 +758,7 @@ export function useStreamingChat({
 
   const replaceMessages = useCallback(
     (nextMessages: ChatMessage[]) => {
+      messageMutationVersionRef.current += 1;
       stopGeneration();
       setMessages(nextMessages);
     },
