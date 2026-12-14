@@ -26,6 +26,7 @@ import {
   extractMentionsFromText,
   type ComposerSkillItem,
   type ComposerMentionItem,
+  type PromptHint,
 } from "@/components/shared/chat";
 import type { TimelineEventItem, DraftThreadResponse, WorkspaceFileNode } from "../types";
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
@@ -75,6 +76,29 @@ function flattenWorkspacePaths(nodes: WorkspaceFileNode[]): ComposerMentionItem[
 
   return [...folders, ...files];
 }
+
+export const WRITING_STARTER_PROMPTS: PromptHint[] = [
+  {
+    label: "Literature Review",
+    prompt:
+      "Tra cứu các bài báo liên quan trong My Library (đặc biệt Attention Is All You Need, FlashAttention, PagedAttention) để viết mục Related Work ngắn gọn bằng tiếng Việt vào bản thảo kèm số liệu thực, chèn \\cite{} chuẩn vào references.bib, biên dịch PDF và liệt kê rõ bài báo nguồn đã sử dụng.",
+  },
+  {
+    label: "Formalize Equations",
+    prompt:
+      "Chuẩn hóa các công thức toán học cốt lõi của cơ chế Scaled Dot-Product Attention và Multi-Head Attention vào bản thảo LaTeX dựa trên tài liệu trong My Library, giải thích bằng tiếng Việt và biên dịch kiểm tra.",
+  },
+  {
+    label: "Citation Consistency",
+    prompt:
+      "Kiểm tra đối chiếu toàn bộ trích dẫn \\cite{} trong main.tex với references.bib và My Library, báo cáo bằng tiếng Việt những số liệu hoặc khóa BibTeX cần đồng bộ và cập nhật chuẩn.",
+  },
+  {
+    label: "Compile & Fix LaTeX",
+    prompt:
+      "Biên dịch bản thảo LaTeX hiện tại bằng CLSILatexCompiler, tự động đọc log sửa toàn bộ lỗi cú pháp nếu có rồi biên dịch lại ra PDF hoàn chỉnh và báo cáo ngắn gọn bằng tiếng Việt.",
+  },
+];
 
 export interface WritingAssistantPaneProps {
   onSendAssistantPrompt?: (prompt: string) => Promise<void>;
@@ -558,7 +582,15 @@ export function WritingAssistantPane({
         : hasImages
         ? "Analyze this uploaded image or formula."
         : "";
-    if (!rawText.trim() || !activeDraftId || isAssisting) return;
+    if (
+      !rawText.trim() ||
+      !activeDraftId ||
+      isAssisting ||
+      useWritingStore.getState().isAssisting ||
+      abortControllerRef.current
+    ) {
+      return;
+    }
     const p = rawText.trim();
 
     // 1. Auto-save all dirty buffers before chat, aborting cleanly if save fails
@@ -1267,21 +1299,13 @@ export function WritingAssistantPane({
     title: "AI Academic Co-Author",
     subtitle:
       "Draft literature reviews, formalize LaTeX equations, and verify BibTeX citations.",
-    prompts: [
-      {
-        label: "Literature Review",
-        prompt: "Draft literature review synthesizing cited papers in library",
-      },
-      {
-        label: "Formalize Equations",
-        prompt: "Derive and typeset mathematical equations for methodology",
-      },
-      {
-        label: "Citation Consistency",
-        prompt: "Check BibTeX citations and reference consistency",
-      },
-    ],
-    onSelectPrompt: (p: string) => setPromptInput(p),
+    prompts: WRITING_STARTER_PROMPTS,
+    onSelectPrompt: (p: string) => {
+      if (isAssisting || useWritingStore.getState().isAssisting || abortControllerRef.current) {
+        return;
+      }
+      void handleSendPrompt(p);
+    },
     recentChats: threads.map((t) => ({
       id: t.id,
       title: t.title,
