@@ -1125,6 +1125,7 @@ export function DashboardWorkspace({
   const [isDraftNewThread, setIsDraftNewThread] = useState(false);
   const isDraftNewThreadRef = useRef(false);
   const creatingThreadPromiseRef = useRef<Promise<string | null> | null>(null);
+  const isWorkspaceSendingRef = useRef(false);
   const [readingThreads, setReadingThreads] = useState<SessionThreadItem[]>([]);
   const [threadMessages, setThreadMessages] = useState<ChatMessage[] | null>(null);
 
@@ -1263,7 +1264,9 @@ export function DashboardWorkspace({
       text?: string,
       options?: { quotes?: QueuedQuoteItem[]; images?: File[]; threadId?: string | null }
     ) => {
-      if (isGenerating) return;
+      if (isGenerating || isWorkspaceSendingRef.current) return;
+      isWorkspaceSendingRef.current = true;
+      try {
       let resolvedThreadId: string | null | undefined = options?.threadId ?? activeThreadId;
       const isInLazyDraft = isDraftNewThreadRef.current || isDraftNewThread;
 
@@ -1349,6 +1352,9 @@ export function DashboardWorkspace({
         queryClient.invalidateQueries({
           queryKey: ["sessions", effectiveSessionId, "threads"],
         });
+      }
+      } finally {
+        isWorkspaceSendingRef.current = false;
       }
     },
     [

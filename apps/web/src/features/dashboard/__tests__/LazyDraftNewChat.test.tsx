@@ -457,4 +457,58 @@ describe("Wave 4.5 Task 3: Zero-Spam Lazy Draft + New Chat", () => {
       expect(item.prompt).not.toMatch(/demo/i);
     }
   });
+
+  it("test_rapid_double_click_during_lazy_thread_creation_sends_only_once", async () => {
+    let resolveCreateThread!: (val: unknown) => void;
+    const createThreadSpy = vi
+      .spyOn(sessionsApi, "createSessionThread")
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveCreateThread = resolve;
+          }) as never
+      );
+    vi.spyOn(sessionsApi, "listSessionThreads").mockResolvedValue([]);
+
+    const onSendSpy = vi.fn().mockResolvedValue(undefined);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/reading/session-read-1"]}>
+          <LocationDisplay />
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={onSendSpy}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-read-1"
+            initialAssistantOpen={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByTestId("reading-new-thread-btn"));
+    const firstChip = await screen.findByTestId("empty-hint-chip-0");
+    fireEvent.click(firstChip);
+    fireEvent.click(firstChip);
+
+    expect(createThreadSpy).toHaveBeenCalledTimes(1);
+    resolveCreateThread({
+      id: "thread-race-1",
+      session_id: "session-read-1",
+      title: "New Chat",
+      turn_count: 0,
+      created_at: "2026-12-14T15:00:00Z",
+      updated_at: "2026-12-14T15:00:00Z",
+    });
+
+    await waitFor(() => {
+      expect(onSendSpy).toHaveBeenCalledTimes(1);
+    });
+  });
 });

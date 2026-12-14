@@ -81,7 +81,7 @@ export const WRITING_STARTER_PROMPTS: PromptHint[] = [
   {
     label: "Literature Review",
     prompt:
-      "Tra cứu các bài báo liên quan trong My Library (đặc biệt Attention Is All You Need, FlashAttention, PagedAttention) để viết mục Related Work ngắn gọn bằng tiếng Việt vào bản thảo kèm số liệu thực, chèn \\cite{} chuẩn vào references.bib, biên dịch PDF và liệt kê rõ bài báo nguồn đã sử dụng.",
+      "Tra cứu các bài báo liên quan trong My Library (đặc biệt Attention Is All You Need, FlashAttention, PagedAttention) để viết mục Related Work ngắn gọn đúng ngôn ngữ của bản thảo kèm số liệu thực, chèn \\cite{} chuẩn vào references.bib, biên dịch PDF và giải thích kèm liệt kê rõ từng bài báo nguồn đã sử dụng bằng tiếng Việt.",
   },
   {
     label: "Formalize Equations",
@@ -196,6 +196,7 @@ export function WritingAssistantPane({
   const currentAssistantMessageIdRef = useRef<string | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isSendingRef = useRef(false);
   const previewRefreshSeqRef = useRef(0);
 
   const refreshPreviewPdf = useCallback(
@@ -587,10 +588,13 @@ export function WritingAssistantPane({
       !activeDraftId ||
       isAssisting ||
       useWritingStore.getState().isAssisting ||
-      abortControllerRef.current
+      abortControllerRef.current ||
+      isSendingRef.current
     ) {
       return;
     }
+    isSendingRef.current = true;
+    try {
     const p = rawText.trim();
 
     // 1. Auto-save all dirty buffers before chat, aborting cleanly if save fails
@@ -1145,6 +1149,9 @@ export function WritingAssistantPane({
     if (onSendAssistantPrompt) {
       await onSendAssistantPrompt(p);
     }
+    } finally {
+      isSendingRef.current = false;
+    }
   };
 
   const handleFeedbackChange = useCallback(
@@ -1301,7 +1308,12 @@ export function WritingAssistantPane({
       "Draft literature reviews, formalize LaTeX equations, and verify BibTeX citations.",
     prompts: WRITING_STARTER_PROMPTS,
     onSelectPrompt: (p: string) => {
-      if (isAssisting || useWritingStore.getState().isAssisting || abortControllerRef.current) {
+      if (
+        isAssisting ||
+        useWritingStore.getState().isAssisting ||
+        abortControllerRef.current ||
+        isSendingRef.current
+      ) {
         return;
       }
       void handleSendPrompt(p);

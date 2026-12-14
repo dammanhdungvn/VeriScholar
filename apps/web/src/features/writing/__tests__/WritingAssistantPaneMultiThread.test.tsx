@@ -712,4 +712,42 @@ describe("WritingAssistantPaneMultiThread", () => {
     });
     resolveStream();
   });
+
+  it("17. WRITING_STARTER_PROMPTS[0] writes Related Work in manuscript language to avoid dropped PDF glyphs while explaining My Library sources in Vietnamese", () => {
+    const litPrompt = WRITING_STARTER_PROMPTS[0].prompt;
+    expect(litPrompt).toMatch(/ngôn ngữ của bản thảo/i);
+    expect(litPrompt).not.toMatch(/viết mục Related Work[^.]*bằng tiếng Việt vào bản thảo/i);
+    expect(litPrompt).toMatch(/giải thích.*tiếng Việt|bằng tiếng Việt/i);
+    expect(litPrompt).toMatch(/My Library/);
+  });
+
+  it("18. rapid double-click on starter chip during dirty-buffer auto-save triggers streamCoauthorChat only once", async () => {
+    let resolveAutoSave!: (val: unknown) => void;
+    vi.mocked(draftsApi.updateDraft).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveAutoSave = resolve;
+        }) as never
+    );
+    vi.mocked(draftsApi.streamCoauthorChat).mockResolvedValue(undefined);
+
+    useWritingStore.setState({
+      isDirty: true,
+      dirtyFiles: { "main.tex": true },
+      editorContent: "\\documentclass{article}\\begin{document}Dirty edit\\end{document}",
+    });
+
+    render(<WritingAssistantPane />);
+
+    const chip = await screen.findByText("Literature Review");
+    fireEvent.click(chip);
+    fireEvent.click(chip);
+
+    expect(draftsApi.updateDraft).toHaveBeenCalledTimes(1);
+    resolveAutoSave({ id: "draft-multi-123", version: 2 });
+
+    await waitFor(() => {
+      expect(draftsApi.streamCoauthorChat).toHaveBeenCalledTimes(1);
+    });
+  });
 });
