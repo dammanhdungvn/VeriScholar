@@ -149,9 +149,18 @@ async def test_workspace_files_crud_tree_and_line_counting(
     assert "AGENTS.md" in paths
     assert "chapters" in paths or "chapters/intro.tex" in paths
 
+    # Verify compiler cache directories (.cache/tectonic, .cache/fontconfig) are hidden from explorer
+    ws_dir = workspace_manager.get_workspace_dir(draft_id)
+    (ws_dir / ".cache" / "tectonic" / "bundles").mkdir(parents=True, exist_ok=True)
+    (ws_dir / ".cache" / "tectonic" / "bundles" / "article.cls").write_text("% cache\n")
+    (ws_dir / ".cache" / "fontconfig").mkdir(parents=True, exist_ok=True)
+    (ws_dir / ".cache" / "fontconfig" / "CACHEDIR.TAG").write_text("Signature\n")
+
     # Verify is_build_artifact classification
     workspace_manager.write_text_file(draft_id, "main.aux", "\\relax\n")
     tree_after_aux = workspace_manager.list_files_tree(draft_id)
+    paths_after_cache = [n["path"] for n in tree_after_aux]
+    assert not any(".cache" in p for p in paths_after_cache)
     aux_node = next(n for n in tree_after_aux if n["path"] == "main.aux")
     assert aux_node["is_build_artifact"] is True
 
