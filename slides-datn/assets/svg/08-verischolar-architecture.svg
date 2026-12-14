@@ -1,0 +1,238 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="verischolar" data-total-steps="12">
+  
+  <defs>
+    <style>
+      .f-zone { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #1E293B; }
+      .f-node { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #0F172A; }
+      .f-sub  { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #475569; }
+      .f-edge { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #1E293B; }
+      .conn      { stroke: #94A3B8; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-blue { stroke: #93C5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-purp { stroke: #C4B5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-teal { stroke: #5EEAD4; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-amb  { stroke: #FCD34D; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-red  { stroke: #FCA5A5; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .flow-blue { stroke: #2563EB; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-purp { stroke: #7C3AED; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-teal { stroke: #0D9488; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-amb  { stroke: #D97706; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-red  { stroke: #DC2626; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      @keyframes edgeFlow { from { stroke-dashoffset: 22; } to { stroke-dashoffset: 0; } }
+      .ic { stroke: #0F172A; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <filter id="cardShadow-verischolar" x="-10%" y="-12%" width="120%" height="132%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+    <marker id="arr-b-verischolar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563EB"/></marker>
+    <marker id="arr-p-verischolar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7C3AED"/></marker>
+    <marker id="arr-t-verischolar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#0D9488"/></marker>
+    <marker id="arr-a-verischolar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#D97706"/></marker>
+    <marker id="arr-r-verischolar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#DC2626"/></marker>
+  </defs>
+  <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
+
+  <!-- PHASE 1: INDEXING PHASE -->
+  
+  <g class="arch-zone" data-phase-steps="1,2,3,4,7">
+    <rect x="26" y="12" width="1268" height="164" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
+    <g transform="translate(44, 27) scale(0.95)"><path d="M 20 11 A 8 8 0 0 0 6.3 5.3 L 4 8" class="ic"/><path d="M 4 4 V 8 H 8" class="ic"/><path d="M 4 13 A 8 8 0 0 0 17.7 18.7 L 20 16" class="ic"/><path d="M 20 20 V 16 H 16" class="ic"/></g>
+    <text x="76" y="45" class="f-zone" font-size="19.5">Indexing Phase — Unified Knowledge Construction</text>
+  </g>
+  
+  <g class="arch-node" data-steps="1">
+    <rect class="node-card" x="44" y="70" width="236" height="88" rx="14" fill="#FFFFFF" stroke="#60A5FA" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(58, 102)"><rect x="4" y="2" width="16" height="20" rx="2" class="ic"/><line x1="8" y1="8" x2="16" y2="8" class="ic"/><line x1="8" y1="12" x2="16" y2="12" class="ic"/><line x1="8" y1="16" x2="12" y2="16" class="ic"/></g>
+    <text x="180" y="109" text-anchor="middle" class="f-node" font-size="18.2">Source Documents</text>
+         <text x="180" y="131" text-anchor="middle" class="f-sub" font-size="15.2">Raw PDF Files</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="2">
+    <rect class="node-card" x="350" y="70" width="246" height="88" rx="14" fill="#FFFFFF" stroke="#60A5FA" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(364, 102)"><circle cx="6" cy="6" r="3" class="ic"/><circle cx="6" cy="18" r="3" class="ic"/><line x1="20" y1="4" x2="8.12" y2="15.88" class="ic"/><line x1="14.47" y1="14.48" x2="20" y2="20" class="ic"/><line x1="8.12" y1="8.12" x2="12" y2="12" class="ic"/></g>
+    <text x="491" y="109" text-anchor="middle" class="f-node" font-size="18.2">Parsing &amp; Chunking</text>
+         <text x="491" y="131" text-anchor="middle" class="f-sub" font-size="15.2">2-Col · 2D Bbox</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="3">
+    <rect class="node-card" x="678" y="70" width="252" height="88" rx="14" fill="#FFFFFF" stroke="#2563EB" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(692, 102)"><polygon points="12,3 21,8 12,13 3,8" class="ic"/><path d="M 3 13 L 12 18 L 21 13" class="ic"/></g>
+    <text x="822" y="109" text-anchor="middle" class="f-node" font-size="18.2">Multi-Index Builder</text>
+         <text x="822" y="131" text-anchor="middle" class="f-sub" font-size="15.2">Dense · Lexical · Entities</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="4,7">
+    <rect class="node-card" x="1016" y="70" width="252" height="88" rx="14" fill="#FFFFFF" stroke="#10B981" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(1030, 102)"><ellipse cx="12" cy="5" rx="8" ry="3" class="ic"/><path d="M 4 5 V 19 C 4 20.66 7.58 22 12 22 C 16.42 22 20 20.66 20 19 V 5" class="ic"/><path d="M 4 12 C 4 13.66 7.58 15 12 15 C 16.42 15 20 13.66 20 12" class="ic"/></g>
+    <text x="1160" y="109" text-anchor="middle" class="f-node" font-size="18.2">Knowledge Store</text>
+         <text x="1160" y="131" text-anchor="middle" class="f-sub" font-size="15.2">Vector · BM25 · Graph</text>
+    
+  </g>
+
+  
+  <g class="arch-edge" data-steps="1">
+    <path d="M 280 114 H 346" class="conn-blue"/>
+    <path d="M 280 114 H 346" class="flow-blue" marker-end="url(#arr-b-verischolar)"/>
+  </g>
+  
+  <rect x="290" y="81" width="46" height="25" rx="6" fill="#EBF5FF"/>
+  <text x="313" y="99" text-anchor="middle" class="f-edge" font-size="15" fill="#1E293B">PDF</text>
+  
+  <g class="arch-edge" data-steps="2">
+    <path d="M 596 114 H 674" class="conn-blue"/>
+    <path d="M 596 114 H 674" class="flow-blue" marker-end="url(#arr-b-verischolar)"/>
+  </g>
+  
+  <rect x="600.9" y="81" width="68.19999999999999" height="25" rx="6" fill="#EBF5FF"/>
+  <text x="635" y="99" text-anchor="middle" class="f-edge" font-size="15" fill="#1E293B">Chunks</text>
+  
+  <g class="arch-edge" data-steps="3">
+    <path d="M 930 114 H 1012" class="conn-teal"/>
+    <path d="M 930 114 H 1012" class="flow-teal" marker-end="url(#arr-t-verischolar)"/>
+  </g>
+  
+  <rect x="941.25" y="81" width="59.5" height="25" rx="6" fill="#EBF5FF"/>
+  <text x="971" y="99" text-anchor="middle" class="f-edge" font-size="15" fill="#1E293B">Index</text>
+
+  <!-- PHASE 2: QUERY PHASE -->
+  
+  <g class="arch-zone" data-phase-steps="5,6,7,8,9,10,11,12">
+    <rect x="26" y="222" width="1268" height="386" rx="14" fill="#F3EEFF" stroke="#A78BFA" stroke-width="1.8"/>
+    <g transform="translate(44, 237) scale(0.95)"><path d="M 9.5 4 A 3.5 3.5 0 0 0 6 7.5 A 3 3 0 0 0 4.5 13 A 3.5 3.5 0 0 0 8 19 H 11 V 4 Z" class="ic"/><path d="M 14.5 4 A 3.5 3.5 0 0 1 18 7.5 A 3 3 0 0 1 19.5 13 A 3.5 3.5 0 0 1 16 19 H 13 V 4 Z" class="ic"/></g>
+    <text x="76" y="255" class="f-zone" font-size="19.5">Query Phase — Agentic RAG &amp; ReAct Orchestration</text>
+  </g>
+
+  
+  <g class="arch-node" data-steps="5">
+    <rect class="node-card" x="46" y="377" width="186" height="94" rx="14" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(60, 412)"><circle cx="12" cy="8" r="4" class="ic"/><path d="M 4 20 C 4 16.2 7.6 14 12 14 C 16.4 14 20 16.2 20 20" class="ic"/></g>
+    <text x="157" y="419" text-anchor="middle" class="f-node" font-size="16.8">User Query</text>
+         <text x="157" y="441" text-anchor="middle" class="f-sub" font-size="14">Input Question</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="6,9">
+    <rect class="node-card" x="268" y="377" width="230" height="94" rx="14" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(282, 412)"><path d="M 9.5 4 A 3.5 3.5 0 0 0 6 7.5 A 3 3 0 0 0 4.5 13 A 3.5 3.5 0 0 0 8 19 H 11 V 4 Z" class="ic"/><path d="M 14.5 4 A 3.5 3.5 0 0 1 18 7.5 A 3 3 0 0 1 19.5 13 A 3.5 3.5 0 0 1 16 19 H 13 V 4 Z" class="ic"/></g>
+    <text x="401" y="419" text-anchor="middle" class="f-node" font-size="18.2">ReAct</text>
+         <text x="401" y="441" text-anchor="middle" class="f-sub" font-size="15.2">Planner &amp; Tool Router</text>
+    
+  </g>
+
+  
+  <g class="arch-edge" data-steps="5">
+    <path d="M 232 424 H 264" class="conn-purp"/>
+    <path d="M 232 424 H 264" class="flow-purp" marker-end="url(#arr-p-verischolar)"/>
+  </g>
+
+  <!-- 3 Specialized Retrieval & Execution Tools -->
+  <rect x="542" y="272" width="298" height="274" rx="14" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.8"/>
+  <text x="560" y="298" class="f-zone" font-size="15.5" fill="#1D4ED8">Retrieval &amp; Execution Tools</text>
+
+  
+  <g class="arch-node" data-steps="7">
+    <rect class="node-card" x="558" y="310" width="266" height="68" rx="14" fill="#FFFFFF" stroke="#2563EB" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(572, 332)"><circle cx="10.5" cy="10.5" r="6.5" class="ic"/><line x1="15.5" y1="15.5" x2="21" y2="21" class="ic"/></g>
+    <text x="709" y="339" text-anchor="middle" class="f-node" font-size="18.2">Advanced RAG</text>
+         <text x="709" y="361" text-anchor="middle" class="f-sub" font-size="15.2">Vector · BM25 · Reranker</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="7">
+    <rect class="node-card" x="558" y="390" width="266" height="68" rx="14" fill="#FFFFFF" stroke="#0D9488" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(572, 412)"><circle cx="6" cy="12" r="2.8" class="ic"/><circle cx="18" cy="6" r="2.8" class="ic"/><circle cx="18" cy="18" r="2.8" class="ic"/><line x1="8.6" y1="10.7" x2="15.4" y2="7.3" class="ic"/><line x1="8.6" y1="13.3" x2="15.4" y2="16.7" class="ic"/></g>
+    <text x="709" y="419" text-anchor="middle" class="f-node" font-size="18.2">GraphRAG</text>
+         <text x="709" y="441" text-anchor="middle" class="f-sub" font-size="15.2">Entity &amp; Global Lookup</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="10">
+    <rect class="node-card" x="558" y="470" width="266" height="68" rx="14" fill="#FFFFFF" stroke="#D97706" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(572, 492)"><path d="M 14.7 6.3 A 4.5 4.5 0 0 0 9.6 12.6 L 4 18.2 L 5.8 20 L 11.4 14.4 A 4.5 4.5 0 0 0 17.7 9.3 L 15.2 11.8 L 12.2 8.8 Z" class="ic"/></g>
+    <text x="709" y="499" text-anchor="middle" class="f-node" font-size="18.2">Execution Tools</text>
+         <text x="709" y="521" text-anchor="middle" class="f-sub" font-size="15.2">Web Fallback · Sandbox</text>
+    
+  </g>
+
+  <!-- ReAct -> 3 Tools -->
+  
+  <g class="arch-edge" data-steps="6">
+    <path d="M 498 401 H 522 V 344 H 554" class="conn-blue"/>
+    <path d="M 498 401 H 522 V 344 H 554" class="flow-blue" marker-end="url(#arr-b-verischolar)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="6">
+    <path d="M 498 424 H 554" class="conn-teal"/>
+    <path d="M 498 424 H 554" class="flow-teal" marker-end="url(#arr-t-verischolar)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="9">
+    <path d="M 498 447 H 522 V 504 H 554" class="conn-amb"/>
+    <path d="M 498 447 H 522 V 504 H 554" class="flow-amb" marker-end="url(#arr-a-verischolar)"/>
+  </g>
+
+  <!-- Store -> Tools Lookup -->
+  
+  <g class="arch-edge" data-steps="7">
+    <path d="M 1142 158 V 199 H 691 V 268" class="conn-teal"/>
+    <path d="M 1142 158 V 199 H 691 V 268" class="flow-teal" marker-end="url(#arr-t-verischolar)"/>
+  </g>
+  
+  <rect x="775.15" y="186" width="285.7" height="25" rx="6" fill="#FFFFFF"/>
+  <text x="918" y="204" text-anchor="middle" class="f-edge" font-size="15" fill="#065F46">Vector · BM25 · Knowledge Graph</text>
+
+  <!-- CRAG Evaluator Diamond -->
+  
+  <g class="arch-node" data-steps="8,11">
+    <polygon class="node-card" points="962,358 1056,424 962,490 868,424" fill="#FFFFFF" stroke="#D97706" stroke-width="2.2" stroke-linejoin="round" filter="url(#cardShadow-verischolar)"/>
+    <text x="962" y="420" text-anchor="middle" class="f-node" font-size="17">CRAG Evaluator</text>
+    <text x="962" y="441" text-anchor="middle" class="f-sub" font-size="14">Sufficient?</text>
+  </g>
+
+  <!-- Tools -> CRAG Diamond -->
+  
+  <g class="arch-edge" data-steps="7">
+    <path d="M 824 344 H 848 V 407 H 866" class="conn-blue"/>
+    <path d="M 824 344 H 848 V 407 H 866" class="flow-blue" marker-end="url(#arr-b-verischolar)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="7">
+    <path d="M 824 424 H 866" class="conn-teal"/>
+    <path d="M 824 424 H 866" class="flow-teal" marker-end="url(#arr-t-verischolar)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="10">
+    <path d="M 824 504 H 848 V 441 H 866" class="conn-amb"/>
+    <path d="M 824 504 H 848 V 441 H 866" class="flow-amb" marker-end="url(#arr-a-verischolar)"/>
+  </g>
+
+  <!-- YES -> Final Answer -->
+  
+  <g class="arch-node" data-steps="12">
+    <rect class="node-card" x="1084" y="371" width="198" height="106" rx="14" fill="#FFFFFF" stroke="#10B981" stroke-width="2" filter="url(#cardShadow-verischolar)"/>
+    <g transform="translate(1098, 412)"><circle cx="12" cy="12" r="9" class="ic"/><polyline points="8,12.5 11,15.5 16.5,9.5" class="ic"/></g>
+    <text x="1201" y="419" text-anchor="middle" class="f-node" font-size="16.8">Final Answer</text>
+         <text x="1201" y="441" text-anchor="middle" class="f-sub" font-size="14">Grounded Response</text>
+    
+  </g>
+  
+  <g class="arch-edge" data-steps="11">
+    <path d="M 1056 424 H 1080" class="conn-teal"/>
+    <path d="M 1056 424 H 1080" class="flow-teal" marker-end="url(#arr-t-verischolar)"/>
+  </g>
+  
+  <rect x="1045" y="386" width="46" height="25" rx="6" fill="#ECFDF5"/>
+  <text x="1068" y="404" text-anchor="middle" class="f-edge" font-size="15" fill="#047857">YES</text>
+
+  <!-- NO -> Retry Loop back to ReAct -->
+  
+  <g class="arch-edge" data-steps="8">
+    <path d="M 962 490 V 576 Q 962 586 952 586 H 393 Q 383 586 383 576 V 475" class="conn-amb"/>
+    <path d="M 962 490 V 576 Q 962 586 952 586 H 393 Q 383 586 383 576 V 475" class="flow-amb" marker-end="url(#arr-a-verischolar)"/>
+  </g>
+  
+  <rect x="482.3" y="573" width="381.4" height="25" rx="6" fill="#FFFBEB"/>
+  <text x="673" y="591" text-anchor="middle" class="f-edge" font-size="15" fill="#B45309">NO · Refine plan &amp; select another tool</text>
+</svg>

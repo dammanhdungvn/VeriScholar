@@ -286,6 +286,8 @@
 
     var rafId = null;
     var startTime = null;
+    var pausedElapsed = null;
+    var isPaused = false;
     var wasActive = false;
 
     function locateStep(elapsedMs) {
@@ -310,7 +312,7 @@
       for (var z = 0; z < zones.length; z += 1) {
         var zn = zones[z];
         var inPhase = zn.steps.indexOf(stepNum) !== -1;
-        zn.el.style.opacity = inPhase ? "1" : "0.60";
+        zn.el.style.opacity = inPhase ? "1" : "0.86";
       }
 
       var currAlpha = t < 0.2 ? smoothstep(t / 0.2) : t < 0.68 ? 1 : 1 - smoothstep((t - 0.68) / 0.32);
@@ -396,6 +398,8 @@
         rafId = null;
       }
       startTime = null;
+      pausedElapsed = null;
+      isPaused = false;
       renderAt(stepTimings[0].dur * 0.25);
     }
 
@@ -404,11 +408,35 @@
         stopAndReset();
         return;
       }
+      if (isPaused) {
+        rafId = null;
+        return;
+      }
       if (startTime === null) {
-        startTime = now;
+        startTime = pausedElapsed !== null ? now - pausedElapsed : now;
+        pausedElapsed = null;
       }
       renderAt(now - startTime);
       rafId = window.requestAnimationFrame(tick);
+    }
+
+    function togglePause() {
+      if (!slideEl || !slideEl.classList.contains("active")) return false;
+      if (!isPaused) {
+        isPaused = true;
+        if (startTime !== null) {
+          pausedElapsed = window.performance.now() - startTime;
+        }
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      } else {
+        isPaused = false;
+        startTime = null;
+        rafId = window.requestAnimationFrame(tick);
+      }
+      return isPaused;
     }
 
     function startFromBeginning() {
@@ -417,6 +445,8 @@
         rafId = null;
       }
       startTime = null;
+      pausedElapsed = null;
+      isPaused = false;
       renderAt(stepTimings[0].dur * 0.1);
       rafId = window.requestAnimationFrame(tick);
     }
@@ -434,7 +464,7 @@
 
     renderAt(stepTimings[0].dur * 0.25);
 
-    return { sync: sync };
+    return { sync: sync, togglePause: togglePause };
   }
 
   function init() {
@@ -449,6 +479,23 @@
         c.sync();
       });
     }
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.target && /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) return;
+      if (ev.key === "p" || ev.key === "P") {
+        controllers.forEach(function (c) {
+          c.togglePause();
+        });
+      }
+    });
+
+    window.ArchFlow = {
+      togglePause: function () {
+        controllers.forEach(function (c) {
+          c.togglePause();
+        });
+      },
+    };
 
     var observer = new MutationObserver(syncAll);
     Array.prototype.slice.call(document.querySelectorAll(".slide")).forEach(function (sl) {

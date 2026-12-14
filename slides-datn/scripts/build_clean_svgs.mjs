@@ -22,10 +22,10 @@ function makeDefs(p) {
   return `
   <defs>
     <style>
-      .f-zone { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
-      .f-node { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #0F172A; }
-      .f-sub  { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #64748B; }
-      .f-edge { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #334155; }
+      .f-zone { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #1E293B; }
+      .f-node { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #0F172A; }
+      .f-sub  { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #475569; }
+      .f-edge { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #1E293B; }
       .conn      { stroke: #94A3B8; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
       .conn-blue { stroke: #93C5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
       .conn-purp { stroke: #C4B5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -90,8 +90,8 @@ function makeHelpers(p) {
     const iconX = x + 14;
     const iconY = cy - 12;
     const textX = x + 44 + (w - 52) / 2;
-    const f1 = w < 195 ? 16.5 : 18;
-    const f2 = w < 195 ? 13.8 : 15;
+    const f1 = w < 215 ? 16.8 : 18.2;
+    const f2 = w < 215 ? 14.0 : 15.2;
     const badgeSvg = badge
       ? `<rect x="${x + w - badge.length * 8.0 - 20}" y="${y - 11}" width="${badge.length * 8.0 + 14}" height="21" rx="10.5" fill="#0F172A"/>
          <text x="${x + w - (badge.length * 8.0 + 14) / 2 - 6}" y="${y + 3.5}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">${badge}</text>`
@@ -132,11 +132,11 @@ function makeHelpers(p) {
   </g>`;
   }
 
-  function edgeLabel(x, y, text, bg = "#FFFFFF", color = "#334155") {
-    const w = Math.max(44, text.length * 8.4 + 14);
+  function edgeLabel(x, y, text, bg = "#FFFFFF", color = "#1E293B") {
+    const w = Math.max(46, text.length * 8.7 + 16);
     return `
-  <rect x="${x - w / 2}" y="${y - 12}" width="${w}" height="24" rx="6" fill="${bg}"/>
-  <text x="${x}" y="${y + 5}" text-anchor="middle" class="f-edge" font-size="14.5" fill="${color}">${text}</text>`;
+  <rect x="${x - w / 2}" y="${y - 13}" width="${w}" height="25" rx="6" fill="${bg}"/>
+  <text x="${x}" y="${y + 5}" text-anchor="middle" class="f-edge" font-size="15" fill="${color}">${text}</text>`;
   }
 
   return { node, diamond, flowEdge, edgeLabel };
@@ -150,25 +150,25 @@ const svgNaive = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${makeDefs("naive")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 946, 200, "#EBF5FF", "#60A5FA", "refresh", "Document Indexing (Offline)", "1,2,3,4")}
-  ${nH.node(50, 84, 224, 92, "#60A5FA", "doc", "Source Documents", "Raw PDF / Text", "", "1")}
+  ${zone(26, 16, 946, 200, "#EBF5FF", "#60A5FA", "refresh", "Indexing Phase — Offline Document Indexing", "1,2,3,4")}
+  ${nH.node(50, 84, 224, 92, "#60A5FA", "doc", "Source Documents", "Raw PDF Files", "", "1")}
   ${nH.node(354, 84, 232, 92, "#60A5FA", "scissors", "Chunking", "Text Chunks", "", "2")}
-  ${nH.node(672, 84, 276, 92, "#60A5FA", "binary", "Embedding Model", "Text → Numeric Vector", "", "3")}
+  ${nH.node(672, 84, 276, 92, "#60A5FA", "binary", "Embedding Model", "Text → Dense Vector", "", "3")}
 
   ${nH.flowEdge("M 274 130 H 350", "blue", false, "1")}
   ${nH.edgeLabel(312, 108, "Text", "#EBF5FF")}
   ${nH.flowEdge("M 586 130 H 668", "blue", false, "2")}
   ${nH.edgeLabel(627, 108, "Chunks", "#EBF5FF")}
 
-  ${nH.node(1044, 198, 250, 114, "#34D399", "db", "Vector Database", "Similarity Index", "", "4,8")}
+  ${nH.node(1044, 198, 250, 114, "#34D399", "db", "Vector Store", "Dense Index", "", "4,8")}
 
   ${nH.flowEdge("M 948 130 H 1004 Q 1014 130 1014 140 V 216 Q 1014 226 1024 226 H 1040", "teal", false, "3")}
   ${nH.edgeLabel(1014, 174, "Vectors", "#FFFFFF")}
 
-  ${zone(26, 266, 946, 336, "#F3EEFF", "#A78BFA", "chat", "Retrieval &amp; Generation (Query Time)", "5,6,7,8,9,10,11,12,13")}
-  ${nH.node(54, 334, 184, 92, "#A78BFA", "user", "User", "Question", "", "5,13")}
-  ${nH.node(330, 334, 240, 92, "#A78BFA", "binary", "Query Embedding", "Query Vector", "", "6")}
-  ${nH.node(668, 334, 278, 92, "#A78BFA", "search", "Similarity Search", "Retrieve Top-K", "", "7,9")}
+  ${zone(26, 266, 946, 336, "#F3EEFF", "#A78BFA", "chat", "Query Phase — Retrieval &amp; Generation", "5,6,7,8,9,10,11,12,13")}
+  ${nH.node(54, 334, 184, 92, "#A78BFA", "user", "User Query", "Input Question", "", "5,13")}
+  ${nH.node(330, 334, 240, 92, "#A78BFA", "binary", "Query Embedding", "Dense Vector", "", "6")}
+  ${nH.node(668, 334, 278, 92, "#A78BFA", "search", "Similarity Search", "Top-K Retrieval", "", "7,9")}
 
   ${nH.flowEdge("M 238 380 H 326", "purp", false, "5")}
   ${nH.edgeLabel(282, 358, "Query", "#F3EEFF")}
@@ -176,7 +176,7 @@ const svgNaive = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${nH.edgeLabel(617, 358, "Vector", "#F3EEFF")}
 
   <!-- 2 SEPARATE ONE-WAY PARALLEL ARROWS (Inspired by X Card 01!) -->
-  <!-- Arrow 1 (Step 7): Query Vector UP & RIGHT into Vector Database -->
+  <!-- Arrow 1 (Step 7): Query Vector UP & RIGHT into Vector Store -->
   ${nH.flowEdge("M 776 334 V 242 Q 776 232 786 232 H 988 Q 998 232 998 242 V 252 Q 998 262 1008 262 H 1040", "blue", false, "7")}
   ${nH.edgeLabel(888, 232, "query vector", "#FFFFFF")}
 
@@ -191,8 +191,8 @@ const svgNaive = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${nH.edgeLabel(564, 586, "original query", "#F3EEFF")}
 
   ${nH.node(668, 476, 278, 92, "#A78BFA", "doc", "Augmented Prompt", "Query + Top-K Chunks", "", "10")}
-  ${nH.node(392, 476, 214, 92, "#A78BFA", "brain", "LLM", "Generate Answer", "", "11")}
-  ${nH.node(144, 476, 188, 92, "#34D399", "quotes", "Answer", "Grounded Reply", "", "12")}
+  ${nH.node(392, 476, 214, 92, "#A78BFA", "brain", "LLM", "Answer Generation", "", "11")}
+  ${nH.node(144, 476, 188, 92, "#34D399", "quotes", "Final Answer", "Grounded Response", "", "12")}
 
   ${nH.flowEdge("M 807 426 V 472", "purp", false, "9")}
   ${nH.edgeLabel(882, 450, "Top-K chunks", "#F3EEFF")}
@@ -202,12 +202,7 @@ const svgNaive = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
 </svg>`;
 
 // ============================================================================
-// 2. ADVANCED RAG ARCHITECTURE (10 strict causal steps — 2 PARALLEL BRANCHES: Semantic vs BM25!)
-//    1 User Query splits into TWO PARALLEL BRANCHES:
-//      Top branch (Blue):    2 Query Embedding -> 3 Vector Index (Semantic Chunks)
-//      Bottom branch (Teal): 2 BM25 Search     -> 3 Inverted Index (Lexical Chunks)
-//    Both converge -> 4 RRF Fusion -> 5 Cross-Encoder Reranker -> 6 Augmented Prompt (+original query)
-//    -> 7 LLM -> 8 Cited Answer -> 9 User (received!)
+// 2. ADVANCED RAG ARCHITECTURE (9 strict causal steps — 2 PARALLEL BRANCHES: Semantic vs BM25!)
 // ============================================================================
 const aH = makeHelpers("advanced");
 const svgAdvanced = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="advanced" data-total-steps="9">
@@ -215,22 +210,22 @@ const svgAdvanced = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 6
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
   <!-- Outer clean container -->
-  ${zone(26, 16, 1268, 588, "#F8FAFC", "#CBD5E1", "layers", "Advanced RAG — Dual-Branch Hybrid Retrieval, Rank Fusion &amp; Reranking")}
+  ${zone(26, 16, 1268, 588, "#F8FAFC", "#CBD5E1", "layers", "Advanced RAG — Hybrid Retrieval, Rank Fusion &amp; Reranking")}
 
   <!-- Left: User Query -->
-  ${aH.node(54, 224, 172, 96, "#7C3AED", "user", "User Query", "Semantic + Exact", "", "1,9")}
+  ${aH.node(54, 224, 172, 96, "#7C3AED", "user", "User Query", "Input Question", "", "1,9")}
 
   <!-- TOP PARALLEL BRANCH: SEMANTIC SEARCH (BLUE) -->
   <rect x="278" y="76" width="496" height="174" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
-  <text x="300" y="106" class="f-zone" font-size="16.5" fill="#1D4ED8">SEMANTIC SEARCH (MEANING)</text>
+  <text x="300" y="106" class="f-zone" font-size="16.5" fill="#1D4ED8">SEMANTIC SEARCH (DENSE)</text>
   ${aH.node(296, 128, 212, 92, "#2563EB", "binary", "Query Embedding", "Dense Vector", "+ ADDED", "2")}
-  ${aH.node(550, 128, 204, 92, "#2563EB", "db", "Vector Index", "Semantic Chunks", "", "3")}
+  ${aH.node(550, 128, 204, 92, "#2563EB", "db", "Vector Store", "Dense Index", "", "3")}
 
   <!-- BOTTOM PARALLEL BRANCH: KEYWORD SEARCH (TEAL) -->
   <rect x="278" y="294" width="496" height="174" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
-  <text x="300" y="324" class="f-zone" font-size="16.5" fill="#047857">KEYWORD SEARCH (EXACT TERMS)</text>
-  ${aH.node(296, 346, 212, 92, "#0D9488", "search", "BM25 Search", "Token Match", "+ ADDED", "2")}
-  ${aH.node(550, 346, 204, 92, "#0D9488", "layers", "Inverted Index", "Lexical Chunks", "", "3")}
+  <text x="300" y="324" class="f-zone" font-size="16.5" fill="#047857">KEYWORD SEARCH (SPARSE)</text>
+  ${aH.node(296, 346, 212, 92, "#0D9488", "search", "BM25 Search", "Lexical Match", "+ ADDED", "2")}
+  ${aH.node(550, 346, 204, 92, "#0D9488", "layers", "Inverted Index", "Lexical Index", "", "3")}
 
   <!-- Split User Query into BOTH parallel branches (Step 1) -->
   ${aH.flowEdge("M 226 256 H 254 V 174 H 292", "blue", false, "1")}
@@ -241,54 +236,48 @@ const svgAdvanced = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 6
   ${aH.flowEdge("M 508 392 H 546", "teal", false, "2")}
 
   <!-- CONVERGENCE: RRF Fusion -> Reranker (Right Column Top/Mid) -->
-  ${aH.node(834, 152, 198, 92, "#7C3AED", "layers", "RRF Fusion", "Merge Ranks (k=60)", "+ ADDED", "4")}
-  ${aH.node(1072, 152, 198, 92, "#7C3AED", "rank", "Reranker", "Cross-Encoder", "+ ADDED", "5")}
+  ${aH.node(826, 152, 198, 92, "#7C3AED", "layers", "RRF Fusion", "Rank Fusion (k=60)", "+ ADDED", "4")}
+  ${aH.node(1048, 152, 232, 92, "#7C3AED", "rank", "Reranker", "Cross-Encoder", "+ ADDED", "5")}
 
   <!-- Both branches converge into RRF Fusion (Step 3) -->
-  ${aH.flowEdge("M 754 174 H 830", "blue", false, "3")}
-  ${aH.flowEdge("M 754 392 H 796 V 214 H 830", "teal", false, "3")}
-  ${aH.flowEdge("M 1032 198 H 1068", "purp", false, "4")}
+  ${aH.flowEdge("M 754 174 H 822", "blue", false, "3")}
+  ${aH.flowEdge("M 754 392 H 792 V 214 H 822", "teal", false, "3")}
+  ${aH.flowEdge("M 1024 198 H 1044", "purp", false, "4")}
 
   <!-- Bottom Generation Row -->
-  ${aH.node(1072, 346, 198, 92, "#A78BFA", "doc", "Build Prompt", "Query + Top-K", "", "6")}
-  ${aH.node(834, 346, 198, 92, "#A78BFA", "brain", "LLM", "Synthesize", "", "7")}
-  ${aH.node(834, 480, 224, 82, "#34D399", "quotes", "Cited Answer", "High-Precision Reply", "", "8")}
+  ${aH.node(1048, 346, 232, 92, "#A78BFA", "doc", "Augmented Prompt", "Query + Top-K Chunks", "", "6")}
+  ${aH.node(826, 346, 198, 92, "#A78BFA", "brain", "LLM", "Answer Generation", "", "7")}
+  ${aH.node(826, 480, 224, 82, "#34D399", "quotes", "Final Answer", "Grounded Response", "", "8")}
 
-  <!-- Reranker -> Prompt -> LLM -> Cited Answer -> User -->
-  ${aH.flowEdge("M 1171 244 V 342", "purp", false, "5")}
-  ${aH.edgeLabel(1224, 294, "Top-K", "#F8FAFC")}
-  ${aH.flowEdge("M 1072 392 H 1036", "purp", false, "6")}
-  ${aH.flowEdge("M 933 438 V 476", "teal", false, "7")}
+  <!-- Reranker -> Augmented Prompt -> LLM -> Final Answer -> User Query -->
+  ${aH.flowEdge("M 1164 244 V 342", "purp", false, "5")}
+  ${aH.edgeLabel(1216, 294, "Top-K", "#F8FAFC")}
+  ${aH.flowEdge("M 1048 392 H 1028", "purp", false, "6")}
+  ${aH.flowEdge("M 925 438 V 476", "teal", false, "7")}
 
-  <!-- Dashed Original Query bypass cleanly along left/bottom outer corridor (ZERO header or line collisions!) -->
+  <!-- Dashed Original Query bypass cleanly along left/bottom outer corridor -->
   <g class="arch-edge" data-steps="5">
-    <path d="M 54 272 H 38 V 586 H 1171 V 442" class="conn-purp" stroke-dasharray="5 5" marker-end="url(#arr-p-advanced)"/>
+    <path d="M 54 272 H 38 V 586 H 1164 V 442" class="conn-purp" stroke-dasharray="5 5" marker-end="url(#arr-p-advanced)"/>
   </g>
   ${aH.edgeLabel(680, 586, "original query", "#F8FAFC")}
 
-  <!-- Return Cited Answer cleanly back to User (Step 8) -->
-  ${aH.flowEdge("M 834 521 H 150 Q 140 521 140 511 V 324", "teal", false, "8")}
-  ${aH.edgeLabel(460, 521, "Return Verified Answer to User", "#F8FAFC")}
+  <!-- Return Final Answer cleanly back to User Query (Step 8) -->
+  ${aH.flowEdge("M 826 521 H 150 Q 140 521 140 511 V 324", "teal", false, "8")}
+  ${aH.edgeLabel(460, 521, "Return Final Answer", "#F8FAFC")}
 </svg>`;
 
 // ============================================================================
-// 3. CORRECTIVE RAG (CRAG) ARCHITECTURE (NEW — Inspired by X Card 05, 8 strict causal steps!)
-//    1 User Query -> 2 Retriever -> 3 Retrieved Chunks -> 4 Retrieval Evaluator (Score Relevance)
-//    -> 5 Evaluates 3 color-coded paths:
-//       - Green (Correct):   Refine Retrieved Knowledge
-//       - Amber (Ambiguous): Refine + External Search
-//       - Red (Incorrect):   Discard & External Fallback
-//    -> 6 Refined Knowledge Context -> 7 LLM Synthesis -> 8 Verified Answer
+// 3. CORRECTIVE RAG (CRAG) ARCHITECTURE (8 strict causal steps)
 // ============================================================================
 const cH = makeHelpers("crag");
 const svgCrag = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="crag" data-total-steps="8">
   ${makeDefs("crag")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 588, "#F8FAFC", "#CBD5E1", "gauge", "Corrective RAG (CRAG) — Relevance Evaluation &amp; Context Correction Gate")}
+  ${zone(26, 16, 1268, 588, "#F8FAFC", "#CBD5E1", "gauge", "Corrective RAG (CRAG) — Relevance Evaluation &amp; Context Correction")}
 
   <!-- Left Retrieval Chain -->
-  ${cH.node(48, 260, 164, 92, "#7C3AED", "user", "User Query", "Question", "", "1")}
+  ${cH.node(48, 260, 164, 92, "#7C3AED", "user", "User Query", "Input Question", "", "1")}
   ${cH.node(248, 260, 178, 92, "#60A5FA", "search", "Retriever", "Top-K Chunks", "", "2")}
 
   <!-- Center-Left Decision Diamond: Retrieval Evaluator -->
@@ -302,13 +291,13 @@ const svgCrag = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" 
   <rect x="698" y="84" width="268" height="128" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
   <rect x="716" y="96" width="110" height="24" rx="12" fill="#10B981"/>
   <text x="771" y="113" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="12.5" fill="#FFFFFF">✓ CORRECT</text>
-  ${cH.node(714, 128, 236, 72, "#10B981", "filter", "Refine Knowledge", "Extract Relevant Facts", "", "4")}
+  ${cH.node(714, 128, 236, 72, "#10B981", "filter", "Refine Context", "Keep Relevant Facts", "", "4")}
 
   <!-- Branch 2: AMBIGUOUS (Amber) -->
   <rect x="698" y="242" width="268" height="128" rx="14" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.8"/>
   <rect x="716" y="254" width="126" height="24" rx="12" fill="#D97706"/>
   <text x="779" y="271" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="12.5" fill="#FFFFFF">⚠ AMBIGUOUS</text>
-  ${cH.node(714, 286, 236, 72, "#D97706", "search", "Refine + Web Search", "Supplement Evidence", "", "4")}
+  ${cH.node(714, 286, 236, 72, "#D97706", "search", "Refine + Web Search", "Supplement Context", "", "4")}
 
   <!-- Branch 3: INCORRECT (Red) -->
   <rect x="698" y="400" width="268" height="128" rx="14" fill="#FEF2F2" stroke="#F87171" stroke-width="1.8"/>
@@ -321,17 +310,17 @@ const svgCrag = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" 
   ${cH.flowEdge("M 640 306 H 710", "amb", false, "3")}
   ${cH.flowEdge("M 640 306 H 668 V 480 H 710", "red", false, "3")}
 
-  <!-- Right Column: Converge -> Refined Context -> LLM -> Verified Answer -->
-  ${cH.node(1038, 128, 230, 88, "#7C3AED", "doc", "Refined Context", "Query + Clean Evidence", "", "5")}
-  ${cH.node(1038, 274, 230, 88, "#7C3AED", "brain", "LLM Generation", "Grounded Synthesis", "", "6")}
-  ${cH.node(1038, 424, 230, 88, "#34D399", "check", "Verified Answer", "Low Hallucination", "", "7,8")}
+  <!-- Right Column: Converge -> Augmented Prompt -> LLM -> Final Answer -->
+  ${cH.node(1038, 128, 230, 88, "#7C3AED", "doc", "Augmented Prompt", "Query + Clean Context", "", "5")}
+  ${cH.node(1038, 274, 230, 88, "#7C3AED", "brain", "LLM", "Answer Generation", "", "6")}
+  ${cH.node(1038, 424, 230, 88, "#34D399", "check", "Final Answer", "Grounded Response", "", "7,8")}
 
-  <!-- 3 Branches -> Refined Context (Step 4) -->
+  <!-- 3 Branches -> Augmented Prompt (Step 4) -->
   ${cH.flowEdge("M 950 164 H 1034", "teal", false, "4")}
   ${cH.flowEdge("M 950 322 H 996 V 172 H 1034", "amb", false, "4")}
   ${cH.flowEdge("M 950 480 H 1008 V 184 H 1034", "red", false, "4")}
 
-  <!-- Refined Context -> LLM -> Verified Answer -->
+  <!-- Augmented Prompt -> LLM -> Final Answer -->
   ${cH.flowEdge("M 1153 216 V 270", "purp", false, "5")}
   ${cH.flowEdge("M 1153 362 V 420", "teal", false, "6")}
 </svg>`;
@@ -344,62 +333,61 @@ const svgGraph = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${makeDefs("graph")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 252, "#EBF5FF", "#60A5FA", "layers", "Indexing Phase — Knowledge Graph Construction (Library Scale)", "1,2,3,4,5,7")}
-  ${gH.node(44, 114, 206, 92, "#60A5FA", "doc", "Document Corpus", "Large Library", "", "1")}
-  ${gH.node(284, 114, 214, 92, "#60A5FA", "spark", "Entity &amp; Relation", "Extraction", "", "2")}
+  ${zone(26, 16, 1268, 252, "#EBF5FF", "#60A5FA", "layers", "Indexing Phase — Knowledge Graph Construction", "1,2,3,4,5,7")}
+  ${gH.node(44, 114, 214, 92, "#60A5FA", "doc", "Source Documents", "Raw PDF Files", "", "1")}
+  ${gH.node(284, 114, 214, 92, "#60A5FA", "spark", "Entity Extraction", "Entities &amp; Relations", "", "2")}
 
   <!-- REAL MINI KNOWLEDGE GRAPH BOX (Inspired by X Card 06!) -->
   <rect x="534" y="62" width="460" height="190" rx="14" fill="#ECFDF5" stroke="#34D399" stroke-width="1.8"/>
-  <text x="554" y="88" class="f-zone" font-size="16.5" fill="#065F46">Knowledge Graph (Entities, Relations &amp; Community)</text>
+  <text x="554" y="88" class="f-zone" font-size="16.5" fill="#065F46">Knowledge Graph (Entities, Relations &amp; Clusters)</text>
 
   <!-- Community dashed cluster boundary -->
   <rect x="552" y="98" width="328" height="142" rx="16" fill="#D1FAE5" fill-opacity="0.35" stroke="#10B981" stroke-width="1.5" stroke-dasharray="6 5"/>
-  <text x="566" y="230" font-family="Inter, sans-serif" font-weight="700" font-size="12.5" fill="#047857">Louvain Community Cluster</text>
+  <text x="566" y="230" font-family="Inter, sans-serif" font-weight="700" font-size="12.5" fill="#047857">Community Cluster</text>
 
-  <!-- Dimmed unrelated node for visual contrast (just like X Card 06!) -->
+  <!-- Dimmed unrelated node for visual contrast -->
   <circle cx="944" cy="134" r="20" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.6"/>
   <text x="944" y="138" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600" font-size="11" fill="#94A3B8">Other</text>
   <line x1="846" y1="138" x2="924" y2="135" stroke="#CBD5E1" stroke-width="1.5"/>
 
-  <!-- 3 Highlighted Entity Circles inside Community (generous radius & crisp padding!) -->
+  <!-- 3 Highlighted Entity Circles inside Community -->
   <g class="arch-node" data-steps="3">
-    <circle class="node-card" cx="614" cy="144" r="32" fill="#FFFFFF" stroke="#10B981" stroke-width="2.2" filter="url(#cardShadow-graph)"/>
-    <text x="614" y="141" text-anchor="middle" class="f-node" font-size="12">Entity A</text>
-    <text x="614" y="155" text-anchor="middle" class="f-sub" font-size="10">Paper</text>
+    <circle class="node-card" cx="614" cy="144" r="34" fill="#FFFFFF" stroke="#10B981" stroke-width="2.2" filter="url(#cardShadow-graph)"/>
+    <text x="614" y="141" text-anchor="middle" class="f-node" font-size="12.8">Entity A</text>
+    <text x="614" y="156" text-anchor="middle" class="f-sub" font-size="11">Paper</text>
   </g>
   <g class="arch-node" data-steps="3,4">
-    <circle class="node-card" cx="748" cy="134" r="32" fill="#FFFFFF" stroke="#10B981" stroke-width="2.2" filter="url(#cardShadow-graph)"/>
-    <text x="748" y="131" text-anchor="middle" class="f-node" font-size="12">Entity B</text>
-    <text x="748" y="145" text-anchor="middle" class="f-sub" font-size="10">Method</text>
+    <circle class="node-card" cx="748" cy="134" r="34" fill="#FFFFFF" stroke="#10B981" stroke-width="2.2" filter="url(#cardShadow-graph)"/>
+    <text x="748" y="131" text-anchor="middle" class="f-node" font-size="12.8">Entity B</text>
+    <text x="748" y="146" text-anchor="middle" class="f-sub" font-size="11">Method</text>
   </g>
   <g class="arch-node" data-steps="4">
-    <circle class="node-card" cx="818" cy="204" r="30" fill="#FFFFFF" stroke="#10B981" stroke-width="2.2" filter="url(#cardShadow-graph)"/>
-    <text x="818" y="201" text-anchor="middle" class="f-node" font-size="11.5">Entity C</text>
-    <text x="818" y="214" text-anchor="middle" class="f-sub" font-size="9.8">Metric</text>
+    <circle class="node-card" cx="818" cy="204" r="32" fill="#FFFFFF" stroke="#10B981" stroke-width="2.2" filter="url(#cardShadow-graph)"/>
+    <text x="818" y="201" text-anchor="middle" class="f-node" font-size="12.2">Entity C</text>
+    <text x="818" y="215" text-anchor="middle" class="f-sub" font-size="10.8">Metric</text>
   </g>
 
   <!-- Labeled relation arrows inside mini graph -->
-  ${gH.flowEdge("M 646 142 L 714 136", "teal", false, "3")}
-  <text x="680" y="128" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11.5" fill="#065F46">uses</text>
-  ${gH.flowEdge("M 772 156 L 795 179", "teal", false, "3")}
-  <text x="812" y="160" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11.5" fill="#065F46">eval_on</text>
-  <path d="M 641 163 L 786 201" class="conn-teal" stroke-dasharray="4 4"/>
-  <text x="698" y="197" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600" font-size="11" fill="#047857">reports</text>
+  ${gH.flowEdge("M 648 142 L 712 136", "teal", false, "3")}
+  <text x="680" y="127" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="12.2" fill="#065F46">uses</text>
+  ${gH.flowEdge("M 773 157 L 795 178", "teal", false, "3")}
+  <text x="814" y="160" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="12.2" fill="#065F46">eval_on</text>
+  <path d="M 643 164 L 785 201" class="conn-teal" stroke-dasharray="4 4"/>
+  <text x="698" y="198" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11.8" fill="#047857">reports</text>
 
   <!-- Right of KG: Community Summaries -->
   ${gH.node(1046, 114, 224, 92, "#34D399", "doc", "Summaries", "Community Reports", "", "5,7")}
 
-  ${gH.flowEdge("M 250 160 H 280", "blue", false, "1")}
-  <!-- Symmetric clean entry at Knowledge Graph outer border! -->
+  ${gH.flowEdge("M 258 160 H 280", "blue", false, "1")}
   ${gH.flowEdge("M 498 160 H 530", "teal", false, "2")}
   ${gH.flowEdge("M 994 160 H 1042", "teal", false, "4")}
 
-  <!-- Global Query Phase (short crisp title so vertical arrow at x=470 drops into 100% open space!) -->
-  ${zone(26, 306, 1268, 298, "#F3EEFF", "#A78BFA", "chat", "Query Phase — Global Reasoning", "6,7,8,9,10,11")}
-  ${gH.node(54, 384, 212, 92, "#A78BFA", "user", "User", "Global Query", "", "6,11")}
+  <!-- Global Query Phase -->
+  ${zone(26, 306, 1268, 298, "#F3EEFF", "#A78BFA", "chat", "Query Phase — Graph Retrieval &amp; Synthesis", "6,7,8,9,10,11")}
+  ${gH.node(54, 384, 212, 92, "#A78BFA", "user", "User Query", "Input Question", "", "6,11")}
   ${gH.node(344, 384, 252, 92, "#7C3AED", "search", "Graph Retrieval", "Subgraph + Summaries", "", "8")}
-  ${gH.node(684, 384, 244, 92, "#A78BFA", "brain", "LLM Synthesis", "Map-Reduce Context", "", "9")}
-  ${gH.node(1018, 384, 244, 92, "#34D399", "quotes", "Global Answer", "Holistic Synthesis", "", "10")}
+  ${gH.node(684, 384, 244, 92, "#A78BFA", "brain", "LLM", "Answer Generation", "", "9")}
+  ${gH.node(1018, 384, 244, 92, "#34D399", "quotes", "Final Answer", "Grounded Response", "", "10")}
 
   ${gH.flowEdge("M 266 430 H 340", "purp", false, "6")}
   ${gH.flowEdge("M 596 430 H 680", "purp", false, "8")}
@@ -409,9 +397,9 @@ const svgGraph = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${gH.flowEdge("M 1158 206 V 286 H 470 V 380", "teal", false, "7")}
   ${gH.edgeLabel(820, 286, "Community Summaries &amp; Subgraphs", "#FFFFFF")}
 
-  <!-- Step 10: Return Holistic Answer to User -->
+  <!-- Step 10: Return Final Answer -->
   ${gH.flowEdge("M 1140 476 V 554 Q 1140 564 1130 564 H 170 Q 160 564 160 554 V 480", "teal", false, "10")}
-  ${gH.edgeLabel(650, 564, "Return Holistic Answer to User", "#F3EEFF")}
+  ${gH.edgeLabel(650, 564, "Return Final Answer", "#F3EEFF")}
 </svg>`;
 
 // ============================================================================
@@ -422,27 +410,27 @@ const svgAgentic = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 62
   ${makeDefs("agentic")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 588, "#F3EEFF", "#A78BFA", "refresh", "Agentic RAG — Autonomous Planning, Tool Selection &amp; Evidence Verification")}
+  ${zone(26, 16, 1268, 588, "#F3EEFF", "#A78BFA", "refresh", "Agentic RAG — Autonomous Planning, Tool Routing &amp; Evidence Verification")}
 
-  ${agH.node(48, 232, 182, 96, "#A78BFA", "user", "Complex Task", "Multi-Step Goal", "", "1")}
-  ${agH.node(284, 232, 236, 96, "#7C3AED", "brain", "AI Agent (LLM)", "Planner + Memory", "", "2,5")}
+  ${agH.node(48, 232, 182, 96, "#A78BFA", "user", "User Query", "Input Question", "", "1")}
+  ${agH.node(284, 232, 236, 96, "#7C3AED", "brain", "AI Agent", "Planner &amp; Tool Router", "", "2,5")}
 
   ${agH.flowEdge("M 230 280 H 280", "purp", false, "1")}
 
   <rect x="576" y="76" width="318" height="376" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
-  <text x="598" y="106" class="f-zone" font-size="17.5" fill="#1E3A8A">External &amp; Internal Tools</text>
-  ${agH.node(596, 128, 278, 86, "#60A5FA", "search", "Search Tools", "Vector · Keyword · Web", "", "3")}
-  ${agH.node(596, 236, 278, 86, "#34D399", "graph", "Knowledge Graph", "Entity &amp; Global Lookup", "", "3")}
-  ${agH.node(596, 344, 278, 86, "#F59E0B", "wrench", "Execution Tools", "Code / Sandbox / APIs", "", "6")}
+  <text x="598" y="106" class="f-zone" font-size="17" fill="#1E3A8A">Retrieval &amp; Execution Tools</text>
+  ${agH.node(596, 128, 278, 86, "#60A5FA", "search", "Advanced RAG", "Vector · BM25 · Reranker", "", "3")}
+  ${agH.node(596, 236, 278, 86, "#34D399", "graph", "GraphRAG", "Entity &amp; Global Lookup", "", "3")}
+  ${agH.node(596, 344, 278, 86, "#F59E0B", "wrench", "Execution Tools", "Web Fallback · Sandbox", "", "6")}
 
   ${agH.flowEdge("M 520 258 H 550 V 171 H 592", "blue", false, "2")}
   ${agH.flowEdge("M 520 280 H 592", "teal", false, "2")}
   ${agH.flowEdge("M 520 302 H 550 V 387 H 592", "amb", false, "5")}
 
-  <!-- STANDARD FLOWCHART DECISION DIAMOND (Inspired by X Card 07!) -->
-  ${agH.diamond(1098, 280, 128, 76, "#D97706", "Evaluate Evidence", "Sufficient?", "4,7")}
+  <!-- STANDARD FLOWCHART DECISION DIAMOND -->
+  ${agH.diamond(1098, 280, 128, 76, "#D97706", "Evidence Evaluator", "Sufficient?", "4,7")}
 
-  ${agH.node(978, 434, 240, 92, "#34D399", "check", "Final Answer", "Verified &amp; Grounded", "", "8")}
+  ${agH.node(978, 434, 240, 92, "#34D399", "check", "Final Answer", "Grounded Response", "", "8")}
 
   <!-- Tools -> Decision Diamond -->
   ${agH.flowEdge("M 874 171 H 928 V 262 H 968", "blue", false, "3")}
@@ -466,15 +454,15 @@ const svgReact = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${makeDefs("react")}
   <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
 
-  ${zone(26, 16, 1268, 588, "#FFFBEB", "#F59E0B", "refresh", "ReAct Pattern — Synergizing Reasoning and Acting (Yao et al., 2023)")}
+  ${zone(26, 16, 1268, 588, "#FFFBEB", "#F59E0B", "refresh", "ReAct Pattern — Synergizing Reasoning and Acting")}
 
-  ${rH.node(56, 236, 196, 100, "#60A5FA", "user", "User Goal", "Initial Prompt", "", "1")}
+  ${rH.node(56, 236, 196, 100, "#60A5FA", "user", "User Query", "Input Question", "", "1")}
 
   ${rH.node(344, 108, 300, 106, "#7C3AED", "brain", "1. Thought (Reasoning)", "Analyze &amp; Plan Next Step", "", "2,5")}
   ${rH.node(760, 108, 300, 106, "#2563EB", "wrench", "2. Action (Tool Call)", "Select &amp; Invoke Tool", "", "3,6")}
-  ${rH.node(552, 398, 316, 106, "#D97706", "eye", "3. Observation (Feedback)", "Inspect Result &amp; Reflect", "", "4,7")}
+  ${rH.node(552, 398, 316, 106, "#D97706", "eye", "3. Observation (Feedback)", "Inspect Tool Result", "", "4,7")}
 
-  ${rH.node(1078, 398, 192, 106, "#34D399", "check", "Final Output", "Stop Condition", "", "8")}
+  ${rH.node(1078, 398, 192, 106, "#34D399", "check", "Final Answer", "Grounded Response", "", "8")}
 
   ${rH.flowEdge("M 252 286 H 294 V 161 H 340", "blue", false, "1")}
   ${rH.flowEdge("M 644 161 H 756", "purp", false, "2,5")}
@@ -490,6 +478,72 @@ const svgReact = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620"
   ${rH.edgeLabel(971, 428, "Goal Met", "#FFFBEB")}
 </svg>`;
 
+// ============================================================================
+// 7. VERISCHOLAR OVERALL AI ARCHITECTURE (11 strict causal steps, 100% canonical
+//    glossary aligned with Slides 5-10 — zero vendor/tech-stack names!)
+// ============================================================================
+const vH = makeHelpers("verischolar");
+const svgVeriScholar = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="verischolar" data-total-steps="12">
+  ${makeDefs("verischolar")}
+  <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
+
+  <!-- PHASE 1: INDEXING PHASE -->
+  ${zone(26, 12, 1268, 164, "#EBF5FF", "#60A5FA", "refresh", "Indexing Phase — Unified Knowledge Construction", "1,2,3,4,7")}
+  ${vH.node(44, 70, 236, 88, "#60A5FA", "doc", "Source Documents", "Raw PDF Files", "", "1")}
+  ${vH.node(350, 70, 246, 88, "#60A5FA", "scissors", "Parsing &amp; Chunking", "2-Col · 2D Bbox", "", "2")}
+  ${vH.node(678, 70, 252, 88, "#2563EB", "layers", "Multi-Index Builder", "Dense · Lexical · Entities", "", "3")}
+  ${vH.node(1016, 70, 252, 88, "#10B981", "db", "Knowledge Store", "Vector · BM25 · Graph", "", "4,7")}
+
+  ${vH.flowEdge("M 280 114 H 346", "blue", false, "1")}
+  ${vH.edgeLabel(313, 94, "PDF", "#EBF5FF")}
+  ${vH.flowEdge("M 596 114 H 674", "blue", false, "2")}
+  ${vH.edgeLabel(635, 94, "Chunks", "#EBF5FF")}
+  ${vH.flowEdge("M 930 114 H 1012", "teal", false, "3")}
+  ${vH.edgeLabel(971, 94, "Index", "#EBF5FF")}
+
+  <!-- PHASE 2: QUERY PHASE -->
+  ${zone(26, 222, 1268, 386, "#F3EEFF", "#A78BFA", "brain", "Query Phase — Agentic RAG &amp; ReAct Orchestration", "5,6,7,8,9,10,11,12")}
+
+  ${vH.node(46, 377, 186, 94, "#A78BFA", "user", "User Query", "Input Question", "", "5")}
+  ${vH.node(268, 377, 230, 94, "#7C3AED", "brain", "ReAct", "Planner &amp; Tool Router", "", "6,9")}
+
+  ${vH.flowEdge("M 232 424 H 264", "purp", false, "5")}
+
+  <!-- 3 Specialized Retrieval & Execution Tools -->
+  <rect x="542" y="272" width="298" height="274" rx="14" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.8"/>
+  <text x="560" y="298" class="f-zone" font-size="15.5" fill="#1D4ED8">Retrieval &amp; Execution Tools</text>
+
+  ${vH.node(558, 310, 266, 68, "#2563EB", "search", "Advanced RAG", "Vector · BM25 · Reranker", "", "7")}
+  ${vH.node(558, 390, 266, 68, "#0D9488", "graph", "GraphRAG", "Entity &amp; Global Lookup", "", "7")}
+  ${vH.node(558, 470, 266, 68, "#D97706", "wrench", "Execution Tools", "Web Fallback · Sandbox", "", "10")}
+
+  <!-- ReAct -> 3 Tools -->
+  ${vH.flowEdge("M 498 401 H 522 V 344 H 554", "blue", false, "6")}
+  ${vH.flowEdge("M 498 424 H 554", "teal", false, "6")}
+  ${vH.flowEdge("M 498 447 H 522 V 504 H 554", "amb", false, "9")}
+
+  <!-- Store -> Tools Lookup -->
+  ${vH.flowEdge("M 1142 158 V 199 H 691 V 268", "teal", false, "7")}
+  ${vH.edgeLabel(918, 199, "Vector · BM25 · Knowledge Graph", "#FFFFFF", "#065F46")}
+
+  <!-- CRAG Evaluator Diamond -->
+  ${vH.diamond(962, 424, 94, 66, "#D97706", "CRAG Evaluator", "Sufficient?", "8,11")}
+
+  <!-- Tools -> CRAG Diamond -->
+  ${vH.flowEdge("M 824 344 H 848 V 407 H 866", "blue", false, "7")}
+  ${vH.flowEdge("M 824 424 H 866", "teal", false, "7")}
+  ${vH.flowEdge("M 824 504 H 848 V 441 H 866", "amb", false, "10")}
+
+  <!-- YES -> Final Answer -->
+  ${vH.node(1084, 371, 198, 106, "#10B981", "check", "Final Answer", "Grounded Response", "", "12")}
+  ${vH.flowEdge("M 1056 424 H 1080", "teal", false, "11")}
+  ${vH.edgeLabel(1068, 399, "YES", "#ECFDF5", "#047857")}
+
+  <!-- NO -> Retry Loop back to ReAct -->
+  ${vH.flowEdge("M 962 490 V 576 Q 962 586 952 586 H 393 Q 383 586 383 576 V 475", "amb", false, "8")}
+  ${vH.edgeLabel(673, 586, "NO · Refine plan &amp; select another tool", "#FFFBEB", "#B45309")}
+</svg>`;
+
 const files = [
   ["02-naive-rag.svg", svgNaive],
   ["03-advanced-rag.svg", svgAdvanced],
@@ -497,11 +551,12 @@ const files = [
   ["05-graph-rag.svg", svgGraph],
   ["06-agentic-rag.svg", svgAgentic],
   ["07-react-pattern.svg", svgReact],
+  ["08-verischolar-architecture.svg", svgVeriScholar],
 ];
 
 for (const [name, content] of files) {
   fs.writeFileSync(path.join(SVG_DIR, name), content, "utf8");
-  console.log(`Built pure theory SVG: ${name}`);
+  console.log(`Built SVG: ${name}`);
 }
 
 const inlinePayload = `/* Auto-generated by slides-datn/scripts/build_clean_svgs.mjs — DO NOT EDIT MANUALLY */
@@ -513,8 +568,9 @@ const inlinePayload = `/* Auto-generated by slides-datn/scripts/build_clean_svgs
     graph: svgGraph,
     agentic: svgAgentic,
     react: svgReact,
+    verischolar: svgVeriScholar,
   })};
 })();
 `;
 fs.writeFileSync(INLINE_JS_PATH, inlinePayload, "utf8");
-console.log("Built offline inline SVG data: arch_inline_data.js (6 architectures)");
+console.log("Built offline inline SVG data: arch_inline_data.js (7 architectures)");

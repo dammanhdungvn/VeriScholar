@@ -10,8 +10,8 @@
   <main class="deck-viewport">
     <div class="deck-stage">
 
-      <!-- SLIDE 1 / 13: 1. GIỚI THIỆU ĐỀ TÀI -->
-      <section class="slide slide-cover active" data-kind="cover" data-notes="Kính thưa Chủ tịch Hội đồng và Quý Thầy Cô trong Hội đồng chấm Đồ án Tốt nghiệp. Em là Đàm Mạnh Dũng, sinh viên lớp DCCTCT67_09B. Hôm nay em xin phép trình bày đề tài: Xây dựng nền tảng AI hỗ trợ nghiên cứu và viết bài báo khoa học tại VinUni dựa trên Agentic RAG, truy xuất tri thức học thuật và kiểm chứng trích dẫn — sản phẩm VeriScholar.">
+      <!-- SLIDE 1 / 16: 1. GIỚI THIỆU ĐỀ TÀI -->
+      <section class="slide slide-cover active" data-kind="cover" data-notes="Kính thưa Chủ tịch Hội đồng và Quý Thầy Cô trong Hội đồng chấm Đồ án Tốt nghiệp. Em là Đàm Mạnh Dũng, sinh viên lớp DCCTCT67_09B, chuyên ngành Hệ thống thông tin. Hôm nay em xin phép trình bày đề tài: Xây dựng nền tảng AI hỗ trợ nghiên cứu và viết bài báo khoa học tại VinUni dựa trên Agentic RAG, truy xuất tri thức học thuật và kiểm chứng trích dẫn — sản phẩm là nền tảng VeriScholar.">
         <header class="cover-topbar">
           <div class="cover-logo-box">
             <img src="assets/logos/logo_humg.png" alt="Logo HUMG" />
@@ -31,7 +31,7 @@
             Xây dựng nền tảng AI hỗ trợ nghiên cứu và viết bài báo khoa học tại VinUni dựa trên Agentic RAG, truy xuất tri thức học thuật và kiểm chứng trích dẫn
           </h1>
           <div class="cover-accent-line"></div>
-          <p class="cover-subtitle">VeriScholar · Nền tảng AI Hỗ trợ Nghiên cứu Khoa học</p>
+          <p class="cover-subtitle">VeriScholar · Nền tảng AI Hỗ trợ Nghiên cứu &amp; Viết Bài Báo Khoa Học</p>
         </div>
 
         <div class="cover-meta-card">
@@ -46,11 +46,11 @@
           </div>
         </div>
 
-        <span class="slide-num-pill cover-num">1 / 16</span>
+        <span class="slide-num-pill cover-num">1 / 17</span>
       </section>
 
-      <!-- SLIDE 2 / 13: NỘI DUNG TRÌNH BÀY (KHÔNG SỐ PHÚT, KHỚP 100% TỪNG MỤC) -->
-      <section class="slide" data-kind="content" data-section="1" data-notes="Bài trình bày của em gồm 6 phần chính: Giới thiệu đề tài, Lý do & Mục tiêu nghiên cứu, Cơ sở lý thuyết, Công nghệ triển khai, Demo & Kết quả thực nghiệm, và cuối cùng là Kết luận & Hướng phát triển.">
+      <!-- SLIDE 2 / 16: NỘI DUNG TRÌNH BÀY -->
+      <section class="slide" data-kind="content" data-section="1" data-notes="Bài báo cáo của em gồm 6 phần chính: Giới thiệu đề tài, Lý do và Mục tiêu nghiên cứu, Cơ sở lý thuyết, Công nghệ triển khai, Demo và Kết quả thực nghiệm, cuối cùng là Kết luận và Hướng phát triển.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
@@ -90,271 +90,359 @@
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">2 / 16</span>
+          <span class="slide-num-pill">2 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 3 / 16: 2. LÝ DO NGHIÊN CỨU (4 BÀI TOÁN NGHIỆP VỤ — GÓC NHÌN BA) -->
-      <section class="slide" data-kind="content" data-section="1" data-notes="Từ phân tích hiện trạng quy trình nghiên cứu và công bố khoa học tại VinUni, em xác định bốn bài toán nghiệp vụ cốt lõi đòi hỏi giải quyết đồng bộ: thứ nhất ở khâu phân tích và kiểm chứng tài liệu, AI phổ thông dễ suy diễn sai lệch và thiếu cơ chế truy vết vị trí nguyên bản trên PDF; thứ hai ở khâu tổng hợp tri thức liên tài liệu, bài báo bị phân tán theo từng tệp rời rạc, thiếu cấu trúc biểu diễn quan hệ phương pháp để đối sánh; thứ ba ở khâu quản trị và tái sử dụng tri thức, ghi chú nghiên cứu bị tách rời khỏi ngữ cảnh nguồn gốc dẫn đến thất thoát tri thức khi chuyển sang viết bài; và thứ tư ở khâu biên soạn bản thảo, các công cụ như Overleaf tách biệt hoàn toàn với kho tài liệu đã nghiên cứu, thiếu tác nhân AI kế thừa nguồn và tự sửa lỗi biên dịch LaTeX.">
+      <!-- SLIDE 3 / 16: 2. LÝ DO NGHIÊN CỨU — PHƯƠNG ÁN A (MÔ PHỎNG LỖI THẬT LLM + 3 PAIN POINTS) -->
+      <section class="slide" data-kind="content" data-section="1" data-notes="Thưa Quý Thầy Cô, đây là tình huống rất phổ biến khi sinh viên và người nghiên cứu dùng LLM phổ thông để đọc paper và viết Related Work: mô hình trả lời cực kỳ trôi chảy, dẫn tên tác giả, con số 96.8% F1 và mã DOI rõ ràng — nhưng khi kiểm tra lại thì bài báo không tồn tại, số liệu tự bịa và hoàn toàn không biết câu đó lấy từ trang nào trên PDF gốc. Từ thực tế đó phát sinh 3 Pain Points cốt lõi: Thứ nhất là ảo giác học thuật khiến người nghiên cứu mất thêm thời gian dò lại thủ công; Thứ hai là đứt gãy tri thức khi đọc PDF, hỏi AI và ghi chú nằm rải rác ở nhiều công cụ khác nhau, không xâu chuỗi được phương pháp giữa hàng chục bài báo; và Thứ ba là khoảng trống từ lúc đọc sang lúc viết LaTeX trên Overleaf, dễ sai khóa BibTeX và tốn nhiều thời gian xử lý lỗi biên dịch.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">2. LÝ DO &amp; MỤC TIÊU NGHIÊN CỨU</span>
-            <h2 class="slide-title">Lý do nghiên cứu: 4 bài toán nghiệp vụ</h2>
+            <h2 class="slide-title">Thực trạng khi ứng dụng LLM vào nghiên cứu</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <div class="pain-grid-4">
-            <div class="pain-card c-red">
-              <span class="pain-stage">Bài toán 1 · Phân tích &amp; Kiểm chứng tài liệu</span>
-              <h3 class="card-heading">Thiếu khả năng truy vết nguồn gốc</h3>
-              <p class="content-line level-2">AI phổ thông dễ sai lệch, không đối chiếu PDF gốc.</p>
-            </div>
-            <div class="pain-card c-orange">
-              <span class="pain-stage">Bài toán 2 · Tổng hợp tri thức liên tài liệu</span>
-              <h3 class="card-heading">Tri thức phân tán, thiếu cấu trúc liên kết</h3>
-              <p class="content-line level-2">Tài liệu rời rạc, khó đối sánh phương pháp liên bài.</p>
-            </div>
-            <div class="pain-card c-amber">
-              <span class="pain-stage">Bài toán 3 · Quản trị &amp; Tái sử dụng tri thức</span>
-              <h3 class="card-heading">Ghi chú tách rời ngữ cảnh nguồn gốc</h3>
-              <p class="content-line level-2">Dữ liệu ghi chép phân mảnh, khó kế thừa khi viết.</p>
-            </div>
-            <div class="pain-card c-purple">
-              <span class="pain-stage">Bài toán 4 · Biên soạn &amp; Kiểm định bản thảo</span>
-              <h3 class="card-heading">Công cụ LaTeX tách biệt kho tri thức</h3>
-              <p class="content-line level-2">Overleaf thiếu AI kế thừa nguồn và tự sửa lỗi LaTeX.</p>
-            </div>
-          </div>
+          <div class="problem-split">
+            <!-- Left: Concrete Visual Example of LLM Hallucination -->
+            <div class="llm-mock-card">
+              <div class="mock-header">
+                <span class="mock-title">Tình huống thực tế · LLM phổ thông</span>
+                <div class="mock-dots"><span></span><span></span><span></span></div>
+              </div>
 
-          <div class="bridge-strip">
-            Yêu cầu nghiệp vụ: Hợp nhất 4 phân hệ quản trị tri thức — Đọc sâu · Đồ thị · Ghi chú · LaTeX.
+              <div class="mock-user-msg">
+                <span class="mock-role">Người nghiên cứu hỏi</span>
+                "Viết đoạn Related Work và trích xuất kết quả F1 của mô hình X kèm nguồn trích dẫn?"
+              </div>
+
+              <div class="mock-ai-msg">
+                <span class="mock-role">Phản hồi của LLM (trôi chảy nhưng sai lệch)</span>
+                "Theo <mark class="hl-err">Chen et al. (2024)</mark>, mô hình X đạt <mark class="hl-err">96.8% F1</mark> trên tập benchmark Y và vượt trội các nghiên cứu trước <mark class="hl-err">[DOI: 10.1145/3612...]</mark>."
+              </div>
+
+              <div class="mock-error-list">
+                <div class="mock-err-item">
+                  <span>✕ Bịa nghiên cứu &amp; DOI không tồn tại</span>
+                  <span class="err-sub">Fake Citation</span>
+                </div>
+                <div class="mock-err-item">
+                  <span>✕ Tự bịa số liệu thực nghiệm (96.8%)</span>
+                  <span class="err-sub">Hallucinated Metric</span>
+                </div>
+                <div class="mock-err-item">
+                  <span>✕ Không xác định được vị trí trên PDF gốc</span>
+                  <span class="err-sub">Zero Traceability</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: 3 Core Research Pain Points -->
+            <div class="pain-stack-3">
+              <div class="pain-row-card">
+                <div class="pain-num-badge">01</div>
+                <div class="pain-row-content">
+                  <h3 class="pain-row-title">Ảo giác học thuật (LLM Hallucination)</h3>
+                  <p class="pain-row-desc">Mô hình tự bịa trích dẫn, bịa kết quả và suy diễn sai công thức — người nghiên cứu vẫn phải dò thủ công từng trang PDF để kiểm chứng.</p>
+                </div>
+              </div>
+
+              <div class="pain-row-card p-orange">
+                <div class="pain-num-badge">02</div>
+                <div class="pain-row-content">
+                  <h3 class="pain-row-title">Đứt gãy tri thức xuyên suốt quy trình</h3>
+                  <p class="pain-row-desc">Đọc PDF, hỏi đáp AI và tổng hợp tài liệu tách rời nhau — không liên kết được mạch phương pháp qua hàng chục bài báo.</p>
+                </div>
+              </div>
+
+              <div class="pain-row-card p-purple">
+                <div class="pain-num-badge">03</div>
+                <div class="pain-row-content">
+                  <h3 class="pain-row-title">Khoảng trống từ "Đọc" sang "Viết bài báo"</h3>
+                  <p class="pain-row-desc">Môi trường LaTeX (Overleaf) tách biệt hoàn toàn với kho bài báo đã đọc, gây sai lệch trích dẫn BibTeX và tốn nhiều thời gian sửa lỗi biên dịch.</p>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">3 / 16</span>
+          <span class="slide-num-pill">3 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 4 / 16: 2. MỤC TIÊU NGHIÊN CỨU (PHẠM VI 4 PHÂN HỆ — GÓC NHÌN BA) -->
-      <section class="slide" data-kind="content" data-section="1" data-notes="Từ bốn bài toán nghiệp vụ trên, mục tiêu tổng quát của đề tài là thiết kế và xây dựng nền tảng quản trị tri thức học thuật VeriScholar tích hợp AI cho môi trường nghiên cứu tại VinUni, chuẩn hóa chu trình khép kín gồm bốn phân hệ trên cùng một kho tri thức có kiểm chứng: phân hệ Đọc sâu phân tích học thuật có truy vết tọa độ 2D trên PDF gốc; phân hệ Đồ thị Tri thức chuẩn hóa quan hệ thực thể để tổng hợp và đối sánh liên bài; phân hệ Quản trị Ghi chú hệ thống hóa tri thức gắn chặt ngữ cảnh nguồn để tái sử dụng; và phân hệ Soạn thảo LaTeX tích hợp đồng tác giả AI kế thừa trực tiếp kho tri thức nội bộ và tự khắc phục lỗi biên dịch trong Sandbox.">
+      <!-- SLIDE 4 / 16: 2. MỤC TIÊU & GIẢI PHÁP — LUỒNG KHÉP KÍN 4 BƯỚC NGANG -->
+      <section class="slide" data-kind="content" data-section="1" data-notes="Để giải quyết triệt để thực trạng trên, VeriScholar được thiết kế như một luồng nghiên cứu khép kín gồm 4 không gian nối tiếp nhau trên cùng một nền tảng dữ liệu chung: Bước 1 Discovery & Deep Reading hỗ trợ tìm bài báo đa nguồn, đọc PDF 2 cột cùng Socratic AI và kiểm chứng trực tiếp bằng tọa độ 2D Bounding Box; Bước 2 Knowledge Graph mô hình hóa mạng thực thể học thuật, đối sánh phương pháp liên bài và tự mở rộng arXiv qua CRAG; Bước 3 Notes & Study Studio quản trị ghi chú gắn nguồn và dùng Dual-Layer RAG tổng hợp thành học liệu chuyên sâu như Study Guide hay Literature Matrix; và Bước 4 Agentic LaTeX Studio kế thừa trực tiếp kho tri thức đã đọc để soạn bản thảo, đồng bộ BibTeX và tự sửa lỗi biên dịch trong MicroVM Sandbox.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">2. LÝ DO &amp; MỤC TIÊU NGHIÊN CỨU</span>
-            <h2 class="slide-title">Mục tiêu &amp; Phạm vi 4 phân hệ</h2>
+            <h2 class="slide-title">Mục tiêu &amp; Luồng giải pháp VeriScholar</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <div class="goal-overview-box">
-            <span class="goal-overview-kicker">Mục tiêu tổng quát</span>
-            <p class="goal-overview-text">Thiết kế nền tảng quản trị tri thức học thuật VeriScholar tích hợp AI tại VinUni — chuẩn hóa chu trình nghiên cứu khép kín từ phân tích tài liệu đến công bố khoa học.</p>
+          <div class="solution-lead">
+            Hợp nhất toàn bộ vòng đời nghiên cứu khoa học tại VinUni vào một nền tảng Agentic RAG duy nhất — mọi phát biểu và trích dẫn đều đối chiếu trực tiếp với văn bản gốc.
           </div>
 
-          <div class="pain-grid-4">
-            <div class="pain-card c-teal">
-              <span class="pain-stage">Phân hệ 1 · Phân tích &amp; Đọc sâu (Deep Reading)</span>
-              <h3 class="card-heading">Phân tích học thuật có truy vết nguồn</h3>
-              <p class="content-line level-2">Giải thích chuyên sâu, đối chiếu tọa độ 2D trên PDF.</p>
+          <div class="flow-4-wrap">
+            <div class="flow-card">
+              <div class="flow-card-top">
+                <div class="flow-step-tag"><span class="flow-num">01</span> Deep Reading</div>
+                <h3 class="flow-title">Khám phá &amp; Đọc sâu PDF</h3>
+                <p class="flow-desc">Tìm bài báo đa nguồn; đọc PDF 2 cột cùng Socratic AI và đối chiếu trực tiếp bằng khung <strong>2D Bounding Box</strong>.</p>
+              </div>
+              <div class="flow-tech-pill">Hybrid RAG · 2D Bbox</div>
             </div>
-            <div class="pain-card c-blue">
-              <span class="pain-stage">Phân hệ 2 · Đồ thị Tri thức (Knowledge Graph)</span>
-              <h3 class="card-heading">Chuẩn hóa quan hệ thực thể liên bài</h3>
-              <p class="content-line level-2">Liên kết phương pháp, dữ liệu và chỉ số để đối sánh.</p>
+
+            <div class="flow-arrow">→</div>
+
+            <div class="flow-card f-blue">
+              <div class="flow-card-top">
+                <div class="flow-step-tag"><span class="flow-num">02</span> GraphRAG</div>
+                <h3 class="flow-title">Đồ thị Tri thức Học thuật</h3>
+                <p class="flow-desc">Trích xuất mạng thực thể (Paper, Method, Dataset, Metric), đối sánh liên bài và tìm bổ sung trên arXiv qua CRAG.</p>
+              </div>
+              <div class="flow-tech-pill">Knowledge Graph · CRAG</div>
             </div>
-            <div class="pain-card c-amber">
-              <span class="pain-stage">Phân hệ 3 · Quản trị Ghi chú (Research Notes)</span>
-              <h3 class="card-heading">Hệ thống hóa &amp; Tái sử dụng tri thức</h3>
-              <p class="content-line level-2">Lưu trữ ghi chú gắn ngữ cảnh nguồn, dễ kế thừa.</p>
+
+            <div class="flow-arrow">→</div>
+
+            <div class="flow-card f-purple">
+              <div class="flow-card-top">
+                <div class="flow-step-tag"><span class="flow-num">03</span> Study Studio</div>
+                <h3 class="flow-title">Ghi chú &amp; Study Studio</h3>
+                <p class="flow-desc">Lưu ghi chú gắn liền nguồn trích dẫn gốc và tổng hợp Study Guide, Literature Matrix, phân tích công thức chuyên sâu.</p>
+              </div>
+              <div class="flow-tech-pill">Dual-Layer RAG · Notes</div>
             </div>
-            <div class="pain-card c-navy">
-              <span class="pain-stage">Phân hệ 4 · Soạn thảo LaTeX (Co-Authoring)</span>
-              <h3 class="card-heading">Đồng tác giả AI kế thừa kho tri thức</h3>
-              <p class="content-line level-2">Biên soạn có dẫn chứng gốc, tự sửa lỗi Sandbox.</p>
+
+            <div class="flow-arrow">→</div>
+
+            <div class="flow-card f-navy">
+              <div class="flow-card-top">
+                <div class="flow-step-tag"><span class="flow-num">04</span> Writing Studio</div>
+                <h3 class="flow-title">Đồng tác giả LaTeX AI</h3>
+                <p class="flow-desc">Kế thừa trực tiếp kho tài liệu đã nghiên cứu để soạn bản thảo, đồng bộ BibTeX và tự sửa lỗi biên dịch.</p>
+              </div>
+              <div class="flow-tech-pill">ReAct Agent · MicroVM</div>
             </div>
+          </div>
+
+          <div class="core-foundation-bar">
+            <span class="core-foundation-badge">Unified Knowledge Core</span>
+            <span class="core-foundation-text">PostgreSQL 16 + pgvector + Knowledge Graph — Bảo toàn ngữ cảnh và trích dẫn xác thực xuyên suốt quy trình.</span>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">4 / 16</span>
+          <span class="slide-num-pill">4 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 4 / 13: 3. CƠ SỞ LÝ THUYẾT — NAIVE RAG ARCHITECTURE -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Thưa Hội đồng, mọi kiến trúc RAG thực chất đều đi từ một kiến trúc gốc là Naive RAG. Ở pha Indexing: bài báo dài nên cần Chunking chia nhỏ thành Text Chunks; máy tính không hiểu chữ mà chỉ hiểu con số nên qua Embedding Model biến chữ thành vector số lưu vào Vector Database. Sang pha Query: câu hỏi cũng được đổi thành vector số để tìm độ tương đồng (Similarity Search), lấy Top-K đoạn gần nghĩa nhất đưa kèm câu hỏi cho LLM trả lời có căn cứ.">
+      <!-- SLIDE 5 / 16: 3. CƠ SỞ LÝ THUYẾT — NAIVE RAG -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="Thưa Hội đồng, toàn bộ hệ thống truy xuất AI của đồ án xuất phát từ kiến trúc nền tảng Naive RAG: truy xuất các đoạn tài liệu liên quan từ kho tri thức và đưa vào làm ngữ cảnh để LLM sinh câu trả lời. Ở pha Indexing phía trên, văn bản được cắt thành Chunks rồi nhúng qua Embedding Model lưu vào Vector Store. Ở pha Query phía dưới, câu hỏi được đổi thành vector tìm Top-K đoạn tương đồng nhất đưa kèm vào Prompt. Naive RAG rất dễ triển khai làm hệ thống cơ sở, nhưng đánh đổi là chất lượng trả lời phụ thuộc hoàn toàn vào độ chính xác của bước truy xuất.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">Naive RAG Architecture</h2>
+            <h2 class="slide-title">Kiến trúc Naive RAG</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <p class="arch-essence"><strong>Bản chất:</strong> Giải quyết giới hạn tri thức tĩnh của LLM bằng cách truy xuất tài liệu liên quan làm ngữ cảnh trước khi sinh câu trả lời.</p>
+          <p class="arch-desc">Truy xuất các đoạn văn bản liên quan từ kho tài liệu và đưa vào làm ngữ cảnh để LLM sinh câu trả lời.</p>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="naive"></div>
-            <div class="tradeoff-strip">
-              <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Hỏi đáp tài liệu cơ bản, kiến trúc nền (baseline).</span></div>
-              <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Dễ sót thuật ngữ chính xác, phụ thuộc mạnh chất lượng truy xuất.</span></div>
-            </div>
             <p class="fig-caption">Hình 1: Kiến trúc Naive RAG</p>
+          </div>
+          <div class="tradeoff-bar">
+            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Hỏi đáp tài liệu cơ bản, trợ lý tra cứu tri thức nội bộ và làm kiến trúc nền tảng (Baseline).</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Dễ triển khai, nhưng chất lượng trả lời phụ thuộc hoàn toàn vào độ chính xác của bước truy xuất.</span></div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">5 / 16</span>
+          <span class="slide-num-pill">5 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 6 / 16: 3. CƠ SỞ LÝ THUYẾT — ADVANCED RAG ARCHITECTURE -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Để khắc phục việc Naive RAG bỏ sót tên mô hình và ký hiệu toán học chính xác, Advanced RAG tách luồng truy vấn thành hai nhánh song song: Semantic Search tìm theo ngữ nghĩa và BM25 Keyword Search tìm khớp từ khóa chính xác, sau đó hợp nhất thứ hạng qua RRF (k=60) và tái xếp hạng bằng Cross-Encoder Reranker.">
+      <!-- SLIDE 6 / 17: 3. CƠ SỞ LÝ THUYẾT — ADVANCED RAG -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="Để khắc phục hạn chế bỏ sót thuật ngữ chuyên ngành của tìm kiếm vector đơn thuần, Advanced RAG kết hợp song song hai nhánh Semantic Search (Vector) và Keyword Search (BM25), sau đó hợp nhất thứ hạng bằng RRF (k=60) và sắp xếp lại thứ hạng bằng Cross-Encoder Reranker. Kiến trúc này rất phù hợp cho tài liệu kỹ thuật và bài báo khoa học giàu công thức, cải thiện mạnh độ chính xác và độ bao phủ truy xuất nhưng đánh đổi bằng độ phức tạp xử lý và chi phí tính toán cao hơn.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">Advanced RAG Architecture</h2>
+            <h2 class="slide-title">Kiến trúc Advanced RAG</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <p class="arch-essence"><strong>Bản chất:</strong> Khắc phục bỏ sót thuật ngữ và nhiễu đoạn văn của Naive RAG qua tìm kiếm hai nhánh song song và tái xếp hạng.</p>
+          <p class="arch-desc">Kết hợp song song tìm kiếm ngữ nghĩa và từ khóa cùng bước sắp xếp lại thứ hạng để truy xuất chính xác cả ý nghĩa lẫn thuật ngữ.</p>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="advanced"></div>
-            <div class="tradeoff-strip">
-              <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tài liệu chuyên ngành cần cả ngữ nghĩa lẫn thuật ngữ chính xác.</span></div>
-              <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Tăng chi phí xếp hạng; chưa tự lọc bỏ ngữ cảnh sai trước khi sinh.</span></div>
-            </div>
-            <p class="fig-caption">Hình 2: Kiến trúc Advanced RAG</p>
+            <p class="fig-caption">Hình 2: Kiến trúc Advanced RAG (Hybrid Search &amp; Reranking)</p>
+          </div>
+          <div class="tradeoff-bar">
+            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tài liệu kỹ thuật và bài báo khoa học nơi cả ngữ nghĩa lẫn công thức, thuật ngữ đều quan trọng.</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Cải thiện rõ rệt độ chính xác và độ bao phủ truy xuất, nhưng tăng độ phức tạp xử lý và chi phí tính toán.</span></div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">6 / 16</span>
+          <span class="slide-num-pill">6 / 17</span>
         </footer>
       </section>
 
       <!-- SLIDE 7 / 16: 3. CƠ SỞ LÝ THUYẾT — CORRECTIVE RAG (CRAG) -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Ngay cả khi dùng Advanced RAG, nếu kho tài liệu không chứa câu trả lời thì mô hình vẫn dễ bịa từ đoạn văn kém liên quan. Corrective RAG (CRAG) bổ sung bộ đánh giá độ liên quan (Retrieval Evaluator) phân 3 nhánh: Đạt (Correct) thì tinh lọc ngữ cảnh dùng trực tiếp, Mơ hồ (Ambiguous) thì bổ sung tìm kiếm ngoài, và Sai (Incorrect) thì loại bỏ hoàn toàn để tìm nguồn thay thế.">
+      <section class="slide" data-kind="content" data-section="2" data-notes="Corrective RAG (CRAG) bổ sung cổng Retrieval Evaluator để chấm điểm độ liên quan của tài liệu truy xuất được và tự hiệu chỉnh ngữ cảnh yếu hoặc sai lệch theo 3 nhánh Correct, Ambiguous và Incorrect trước khi đưa vào LLM. CRAG rất hiệu quả với kho tri thức chưa đầy đủ hoặc dễ nhiễu, giúp giảm mạnh ảo giác nhưng đánh đổi bằng chi phí đánh giá và độ trễ khi phải tìm kiếm bổ sung bên ngoài.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">Corrective RAG (CRAG)</h2>
+            <h2 class="slide-title">Kiến trúc Corrective RAG (CRAG)</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <p class="arch-essence"><strong>Bản chất:</strong> Đánh giá độ liên quan của tài liệu truy xuất được và tự hiệu chỉnh ngữ cảnh yếu hoặc sai trước khi đưa vào LLM.</p>
+          <p class="arch-desc">Đánh giá độ liên quan của thông tin truy xuất được và hiệu chỉnh ngữ cảnh yếu hoặc sai lệch trước khi sinh câu trả lời.</p>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="crag"></div>
-            <div class="tradeoff-strip">
-              <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Kho tài liệu dễ nhiễu/thiếu dữ kiện, cần kiểm soát ảo giác.</span></div>
-              <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Tăng độ trễ đánh giá; vẫn xử lý đoạn rời, yếu khi tổng hợp cả thư viện.</span></div>
-            </div>
             <p class="fig-caption">Hình 3: Kiến trúc Corrective RAG (CRAG)</p>
           </div>
+          <div class="tradeoff-bar">
+            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Kho tri thức có chất lượng truy xuất không đồng đều hoặc dữ liệu cục bộ chưa đầy đủ.</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Nâng cao độ tin cậy và giảm ảo giác, nhưng phát sinh chi phí đánh giá và độ trễ tìm kiếm bổ sung.</span></div>
+          </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">7 / 16</span>
+          <span class="slide-num-pill">7 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 8 / 16: 3. CƠ SỞ LÝ THUYẾT — GRAPHRAG ARCHITECTURE -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Advanced RAG và CRAG mạnh khi đọc ít bài, nhưng khi mở rộng lên cả một thư viện lớn thì nhặt vài đoạn văn rời không thấy được bức tranh toàn cảnh. Áp dụng tư duy mô hình Thực thể – Liên kết (ERD), GraphRAG trích xuất các thực thể và mối quan hệ thành mạng đồ thị tri thức, phân cụm cộng đồng Louvain và sinh báo cáo tóm tắt để trả lời câu hỏi xuyên nhiều tài liệu.">
+      <!-- SLIDE 8 / 16: 3. CƠ SỞ LÝ THUYẾT — GRAPHRAG -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="GraphRAG truy xuất thông tin thông qua các thực thể và mối quan hệ liên kết trong một Knowledge Graph, kết hợp phân cụm cộng đồng Louvain và tóm tắt theo cụm để giải quyết các câu hỏi tổng hợp xuyên nhiều bài báo. Kiến trúc này rất phù hợp cho tập dữ liệu giàu quan hệ và tri thức đan xen, nhưng đánh đổi là chi phí lập chỉ mục và độ phức tạp khi xây dựng, duy trì đồ thị tri thức.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">GraphRAG Architecture</h2>
+            <h2 class="slide-title">Kiến trúc GraphRAG</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <p class="arch-essence"><strong>Bản chất:</strong> Khắc phục hạn chế truy xuất đoạn rời khi cần câu hỏi tổng quát bằng đồ thị thực thể – quan hệ xuyên toàn bộ kho tài liệu.</p>
+          <p class="arch-desc">Truy xuất thông tin thông qua mạng lưới thực thể và mối quan hệ liên kết trong một đồ thị tri thức (Knowledge Graph).</p>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="graph"></div>
-            <div class="tradeoff-strip">
-              <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Dữ liệu giàu quan hệ thực thể, cần tổng hợp nhiều bài báo.</span></div>
-              <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Tốn chi phí trích xuất/xây đồ thị lúc nạp; luồng truy xuất vẫn cố định.</span></div>
-            </div>
             <p class="fig-caption">Hình 4: Kiến trúc GraphRAG</p>
+          </div>
+          <div class="tradeoff-bar">
+            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tập dữ liệu giàu mối quan hệ, tri thức đan xen nhiều tài liệu và nhu cầu tổng hợp phức tạp.</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Việc xây dựng và duy trì đồ thị tri thức làm tăng chi phí trích xuất dữ liệu ban đầu và độ phức tạp hệ thống.</span></div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">8 / 16</span>
+          <span class="slide-num-pill">8 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 9 / 16: 3. CƠ SỞ LÝ THUYẾT — AGENTIC RAG ARCHITECTURE -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Khi đã có kho tri thức rất giàu có gồm cả Vector lẫn Đồ thị, làm sao tận dụng nó cho các tác vụ phức tạp nhiều bước mà không sợ AI bịa ra số liệu? Agentic RAG bổ sung tác nhân tự chủ có khả năng lập kế hoạch, tự chọn công cụ (Search, Knowledge Graph, Execution Tools), rồi đánh giá bằng chứng theo điều kiện YES/NO — nếu chưa đủ sẽ tự lặp lại kế hoạch trước khi xuất câu trả lời chuẩn xác.">
+      <!-- SLIDE 9 / 16: 3. CƠ SỞ LÝ THUYẾT — AGENTIC RAG -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="Agentic RAG sử dụng tác nhân AI tự lập kế hoạch truy xuất, chủ động lựa chọn công cụ phù hợp (Advanced RAG, GraphRAG, Execution Tools) và thẩm định bằng chứng trước khi trả lời. Đây là giải pháp tối ưu cho các tác vụ nghiên cứu phức tạp cần phối hợp nhiều nguồn thông tin, mang lại tính linh hoạt vượt trội nhưng đánh đổi bằng độ trễ, chi phí suy luận và độ phức tạp điều phối cao hơn.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">Agentic RAG Architecture</h2>
+            <h2 class="slide-title">Kiến trúc Agentic RAG</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <p class="arch-essence"><strong>Bản chất:</strong> Chuyển từ luồng truy xuất cố định một chiều sang AI tự chủ lập kế hoạch, chọn công cụ và tự kiểm tra lại kết quả.</p>
+          <p class="arch-desc">Sử dụng tác nhân AI tự lập kế hoạch truy xuất, lựa chọn công cụ và thu thập thêm bằng chứng khi cần thiết.</p>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="agentic"></div>
-            <div class="tradeoff-strip">
-              <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tác vụ phức tạp cần phối hợp công cụ và tự kiểm chứng.</span></div>
-              <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Độ trễ, chi phí LLM và điều phối phức tạp hơn (cần ReAct).</span></div>
-            </div>
             <p class="fig-caption">Hình 5: Kiến trúc Agentic RAG</p>
+          </div>
+          <div class="tradeoff-bar">
+            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Các tác vụ nghiên cứu phức tạp và ứng dụng cần phối hợp nhiều nguồn dữ liệu, công cụ khác nhau.</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Linh hoạt vượt trội, nhưng có thể làm tăng độ trễ, chi phí suy luận và độ phức tạp điều phối.</span></div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">9 / 16</span>
+          <span class="slide-num-pill">9 / 17</span>
         </footer>
       </section>
 
       <!-- SLIDE 10 / 16: 3. CƠ SỞ LÝ THUYẾT — REACT PATTERN -->
-      <section class="slide" data-kind="content" data-section="2" data-notes="Vậy cụ thể bên trong một AI Agent phải tuân theo quy trình vận hành nào? Đó chính là ReAct Pattern (Reasoning + Acting) gồm chu trình 3 bước khép kín: Thought (suy luận phân tích bài toán), Action (chọn và gọi công cụ thực thi), Observation (đọc kết quả trả về để quyết định lặp tiếp hay dừng khi đã đạt đủ bằng chứng).">
+      <section class="slide" data-kind="content" data-section="2" data-notes="ReAct Pattern kết hợp suy luận tường minh (Thought) và thực thi công cụ (Action) cùng bước quan sát kết quả thực tế (Observation) trong một vòng lặp phản hồi liên tục. Mẫu thiết kế này giúp AI Agent tự kiểm chứng kết quả và tự phục hồi khi gặp lỗi biên dịch LaTeX, nâng cao tính minh bạch nhưng đòi hỏi giới hạn số vòng lặp tối đa để kiểm soát chi phí và thời gian xử lý.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
-            <h2 class="slide-title">ReAct Pattern</h2>
+            <h2 class="slide-title">Quy trình suy luận ReAct</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <p class="arch-essence"><strong>Bản chất:</strong> Quy trình bắt buộc của AI Agent: lặp Suy luận (Thought) → Hành động (Action) → Quan sát (Observation).</p>
+          <p class="arch-desc">Kết hợp suy luận tường minh (Reasoning) và thực thi công cụ (Acting) trong một vòng lặp phản hồi liên tục.</p>
           <div class="figure-box">
             <div class="arch-svg-host" data-arch-host="react"></div>
-            <div class="tradeoff-strip">
-              <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Chuẩn vận hành cốt lõi cho AI Agent suy luận và gọi công cụ.</span></div>
-              <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Cần giới hạn số vòng lặp tối đa để kiểm soát chi phí.</span></div>
-            </div>
-            <p class="fig-caption">Hình 6: Quy trình suy luận ReAct Pattern (Yao et al., 2023)</p>
+            <p class="fig-caption">Hình 6: Quy trình suy luận ReAct Pattern</p>
+          </div>
+          <div class="tradeoff-bar">
+            <div class="tradeoff-col"><span class="tradeoff-kicker use">Khi nào dùng:</span><span>Tác vụ đòi hỏi AI tự kiểm chứng kết quả thực tế, gọi công cụ đa bước và tự phục hồi khi gặp lỗi.</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Đánh đổi:</span><span>Tăng tính minh bạch và độ chính xác khi gọi công cụ, nhưng cần giới hạn số vòng lặp để kiểm soát chi phí.</span></div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">10 / 16</span>
+          <span class="slide-num-pill">10 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 9 / 13: 4. CÔNG NGHỆ TRIỂN KHAI (ĐỦ LANGFUSE, AZURE, E2B, LANGGRAPH, PGVECTOR, FASTAPI, REACT) -->
-      <section class="slide" data-kind="content" data-section="3" data-notes="Để hiện thực hóa toàn bộ lý thuyết trên thành sản phẩm VeriScholar, em áp dụng Kiến trúc Lục giác 4 tầng và cân nhắc kỹ lý do chọn từng công nghệ: PostgreSQL 16 + pgvector hợp nhất ACID thay vì tách Pinecone/Neo4j; FastAPI bất đồng bộ tối ưu SSE Streaming thay vì Django; LangGraph hỗ trợ vòng lặp ReAct có trạng thái; E2B MicroVM cô lập biên dịch LaTeX an toàn cùng Langfuse giám sát truy vết AI real-time và Docker triển khai trên Azure.">
+      <!-- SLIDE 11 / 17: 3. CƠ SỞ LÝ THUYẾT — KIẾN TRÚC AI TỔNG THỂ VERISCHOLAR -->
+      <section class="slide" data-kind="content" data-section="2" data-notes="Thưa Hội đồng, slide này tổng hợp trực tiếp toàn bộ 6 nền tảng kiến trúc lý thuyết vừa trình bày vào thành kiến trúc AI tổng thể hai pha của VeriScholar, trước khi chuyển sang phần công nghệ triển khai cụ thể ở slide tiếp theo: Ở Indexing Phase, các tài liệu nguồn (Source Documents) được tách bố cục 2 cột kèm tọa độ 2D Bbox, chia đoạn rồi lập đồng thời chỉ mục Vector, BM25 và Knowledge Graph vào một Knowledge Store thống nhất. Sang Query Phase, mọi User Query đi qua tác nhân suy luận ReAct để định tuyến giữa Advanced RAG, GraphRAG và Execution Tools. Kết quả luôn đi qua cổng kiểm định CRAG Evaluator: nếu đủ bằng chứng sẽ trả về Final Answer gắn tọa độ 2D Bbox, nếu thiếu hoặc có lỗi sẽ tự quay lại vòng ReAct để tìm bổ sung hoặc tự sửa lỗi.">
+        <header class="slide-topbar">
+          <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
+          <div class="topbar-center">
+            <span class="section-badge">3. CƠ SỞ LÝ THUYẾT</span>
+            <h2 class="slide-title">Kiến trúc AI tổng thể hệ thống VeriScholar</h2>
+          </div>
+          <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
+        </header>
+
+        <div class="slide-body">
+          <p class="arch-desc">Kết hợp đồng bộ Advanced RAG, CRAG, GraphRAG và ReAct trên một kho tri thức thống nhất có kiểm chứng trích dẫn.</p>
+          <div class="figure-box">
+            <div class="arch-svg-host" data-arch-host="verischolar"></div>
+            <p class="fig-caption">Hình 7: Kiến trúc AI tổng thể hai pha của nền tảng VeriScholar</p>
+          </div>
+          <div class="tradeoff-bar">
+            <div class="tradeoff-col"><span class="tradeoff-kicker use">Indexing Phase:</span><span>Phân tách bài báo 2 cột bảo toàn tọa độ 2D Bbox; xây dựng đồng thời chỉ mục Hybrid và Knowledge Graph.</span></div>
+            <div class="tradeoff-col"><span class="tradeoff-kicker limit">Query Phase:</span><span>Tác nhân ReAct định tuyến công cụ RAG qua cổng kiểm định CRAG — tự tìm bổ sung hoặc tự sửa lỗi khi chưa đạt.</span></div>
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span class="slide-num-pill">11 / 17</span>
+        </footer>
+      </section>
+
+      <!-- SLIDE 11 / 16: 4. CÔNG NGHỆ TRIỂN KHAI -->
+      <section class="slide" data-kind="content" data-section="3" data-notes="Hệ thống VeriScholar được thiết kế theo Hexagonal Architecture với 4 tầng công nghệ chuẩn hóa: Presentation Layer sử dụng React 19, TypeScript và giao thức SSE hỗ trợ streaming token độ trễ thấp; Application & Agent Runtime sử dụng Python 3.12 và FastAPI bất đồng bộ kết hợp LangGraph điều phối State-Machine cho tác nhân ReAct trên nền OpenAI GPT-6; Unified Data Layer hợp nhất dữ liệu quan hệ, lược đồ Knowledge Graph và chỉ mục pgvector HNSW ngay trên PostgreSQL 16 chuẩn ACID kèm bộ đệm Redis; và Infrastructure & LLMOps Layer cô lập biên dịch LaTeX bằng E2B MicroVM Sandbox, giám sát truy vết LLM qua Langfuse, đóng gói Docker và vận hành trên Azure.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
@@ -365,157 +453,157 @@
         </header>
 
         <div class="slide-body">
-          <div class="figure-box" style="padding: 18px 22px 14px;">
+          <div class="figure-box" style="padding: 16px 22px 12px;">
             <div class="stack-layers">
-              <!-- Layer 1: Frontend -->
+              <!-- Layer 1: Presentation & Streaming -->
               <div class="stack-row r-blue">
                 <div class="stack-row-label">
-                  <span class="stack-row-num">Tầng 1</span>
-                  <span class="stack-row-name">Frontend</span>
+                  <span class="stack-row-num">Layer 1</span>
+                  <span class="stack-row-name">Presentation &amp;<br/>Streaming</span>
                 </div>
                 <div class="stack-chips">
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/react.png" alt="React 19" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">React 19</span>
-                      <span class="tech-chip-role">SPA UI Framework</span>
+                      <span class="tech-chip-role">SPA UI Architecture</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><span class="tech-chip-glyph" style="color:#2563EB;">TS</span></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">TypeScript</span>
-                      <span class="tech-chip-role">Static Type System</span>
+                      <span class="tech-chip-role">Static Type Safety</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><span class="tech-chip-glyph" style="color:#7C3AED;">SSE</span></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">SSE Protocol</span>
-                      <span class="tech-chip-role">Realtime AI Streaming</span>
+                      <span class="tech-chip-role">Real-Time Token Streaming</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Layer 2: Backend & AI -->
+              <!-- Layer 2: Application & Agent Runtime -->
               <div class="stack-row r-teal">
                 <div class="stack-row-label">
-                  <span class="stack-row-num">Tầng 2</span>
-                  <span class="stack-row-name">Backend &amp;<br/>AI Engine</span>
+                  <span class="stack-row-num">Layer 2</span>
+                  <span class="stack-row-name">Application &amp;<br/>Agent Runtime</span>
                 </div>
                 <div class="stack-chips cols-4">
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/python.png" alt="Python" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">Python 3.12</span>
-                      <span class="tech-chip-role">Backend Runtime</span>
+                      <span class="tech-chip-role">Core Backend &amp; AI Runtime</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/fastapi.png" alt="FastAPI" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">FastAPI</span>
-                      <span class="tech-chip-role">Async REST API</span>
+                      <span class="tech-chip-role">Async REST &amp; SSE Gateway</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/langgraph.png" alt="LangGraph" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">LangGraph</span>
-                      <span class="tech-chip-role">Agent Orchestration</span>
+                      <span class="tech-chip-role">Stateful Agent Orchestration</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><span class="tech-chip-glyph" style="color:#0D9488;">GPT</span></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">OpenAI GPT-6</span>
-                      <span class="tech-chip-role">Foundation LLM</span>
+                      <span class="tech-chip-role">Foundation Reasoning LLM</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Layer 3: Data & Storage -->
+              <!-- Layer 3: Unified Data & Vector Store -->
               <div class="stack-row r-navy">
                 <div class="stack-row-label">
-                  <span class="stack-row-num">Tầng 3</span>
-                  <span class="stack-row-name">Data &amp;<br/>Storage</span>
+                  <span class="stack-row-num">Layer 3</span>
+                  <span class="stack-row-name">Unified Data &amp;<br/>Vector Store</span>
                 </div>
                 <div class="stack-chips">
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/postgresql.png" alt="PostgreSQL" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">PostgreSQL 16</span>
-                      <span class="tech-chip-role">Relational &amp; Graph DB (ACID)</span>
+                      <span class="tech-chip-role">ACID Relational &amp; Graph Store</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><span class="tech-chip-glyph" style="color:#1D4ED8;">VEC</span></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">pgvector (HNSW)</span>
-                      <span class="tech-chip-role">Vector Search Engine</span>
+                      <span class="tech-chip-role">1536-d Dense Vector Index</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/redis.png" alt="Redis" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">Redis</span>
-                      <span class="tech-chip-role">In-Memory Cache</span>
+                      <span class="tech-chip-role">In-Memory Cache Layer</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Layer 4: Infra, Sandbox & Observability -->
+              <!-- Layer 4: Sandbox, Ops & Cloud Infra -->
               <div class="stack-row r-amber">
                 <div class="stack-row-label">
-                  <span class="stack-row-num">Tầng 4</span>
-                  <span class="stack-row-name">Infra &amp;<br/>Ops</span>
+                  <span class="stack-row-num">Layer 4</span>
+                  <span class="stack-row-name">Sandbox, Ops<br/>&amp; Cloud Infra</span>
                 </div>
                 <div class="stack-chips cols-4">
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/e2b.png" alt="E2B Sandbox" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">E2B Sandbox</span>
-                      <span class="tech-chip-role">Isolated MicroVM</span>
+                      <span class="tech-chip-role">Isolated MicroVM Execution</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/langfuse.png" alt="Langfuse" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">Langfuse</span>
-                      <span class="tech-chip-role">LLM Monitoring</span>
+                      <span class="tech-chip-role">LLM Tracing &amp; Observability</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/docker.png" alt="Docker" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">Docker</span>
-                      <span class="tech-chip-role">Containerization</span>
+                      <span class="tech-chip-role">Containerized Deployment</span>
                     </div>
                   </div>
                   <div class="tech-chip">
                     <div class="tech-chip-icon"><img src="assets/tech-logos/azure.png" alt="Azure" /></div>
                     <div class="tech-chip-text">
                       <span class="tech-chip-name">Azure</span>
-                      <span class="tech-chip-role">Cloud Infrastructure</span>
+                      <span class="tech-chip-role">Cloud Compute Infrastructure</span>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
-            <p class="fig-caption">Hình 7: Ngăn xếp công nghệ triển khai nền tảng VeriScholar</p>
+            <p class="fig-caption">Hình 8: Kiến trúc công nghệ 4 tầng triển khai nền tảng VeriScholar</p>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">11 / 16</span>
+          <span class="slide-num-pill">12 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 10 / 13: 5. DEMO & KẾT QUẢ THỰC NGHIỆM — DEMO SẢN PHẨM -->
-      <section class="slide" data-kind="content" data-section="4" data-notes="VeriScholar hiện đang vận hành trên 100 bài báo arXiv thật (22.438 phân đoạn, 2.652 thực thể đồ thị). Em xin demo trực tiếp 3 không gian: (1) Đọc sâu PDF đối soát 2D Bbox khi bấm thẻ trích dẫn; (2) Đồ thị Tri thức tổng hợp liên bài & tự gọi ArXivSearch khi thiếu dữ kiện; (3) Soạn thảo LaTeX tự tra kho tri thức viết bài và tự sửa lỗi biên dịch trong E2B Sandbox.">
+      <!-- SLIDE 12 / 16: 5. DEMO & KẾT QUẢ THỰC NGHIỆM — DEMO SẢN PHẨM -->
+      <section class="slide" data-kind="content" data-section="4" data-notes="Hệ thống hiện vận hành thực tế trên tập dữ liệu 100 bài báo arXiv với 22.438 phân đoạn vector và 2.652 thực thể Knowledge Graph. Em xin demo trực tiếp luồng làm việc tích hợp: (1) Deep Reading & 2D Bbox Grounding — truy xuất Hybrid RAG giải thích chuyên sâu và ánh xạ trích dẫn trực tiếp về tọa độ 2D Bounding Box trên PDF 2 cột; (2) Knowledge Graph & GraphRAG — tổng hợp thực thể liên tài liệu và tự động kích hoạt CRAG truy vấn arXiv khi thiếu bằng chứng nội bộ; (3) Agentic LaTeX Co-Authoring — đồng bộ khóa BibTeX từ kho tri thức và chạy vòng lặp ReAct tự phục hồi lỗi biên dịch trong MicroVM.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
@@ -529,32 +617,32 @@
           <div class="figure-box" style="padding: 18px 22px 14px;">
             <div class="screens-grid">
               <div class="screen-card teal">
-                <div class="screen-head">1. Đọc sâu PDF (2D Bbox)</div>
-                <img src="assets/screens/deep_read_paper.png" alt="Đọc sâu PDF" />
-                <p class="screen-sub">Truy xuất trích dẫn gốc · Khung tọa độ 2D Bbox</p>
+                <div class="screen-head">1. Deep Reading &amp; 2D Bbox</div>
+                <img src="assets/screens/deep_read_paper.png" alt="Deep Reading & 2D Bbox" />
+                <p class="screen-sub">Hybrid RAG Retrieval · Ánh xạ trích dẫn 2D Bounding Box trên PDF</p>
               </div>
               <div class="screen-card blue">
-                <div class="screen-head">2. Đồ thị Tri thức (GraphRAG)</div>
-                <img src="assets/screens/graph.png" alt="Đồ thị Tri thức" />
-                <p class="screen-sub">Phân cụm tri thức liên bài · So sánh phương pháp</p>
+                <div class="screen-head">2. Knowledge Graph &amp; GraphRAG</div>
+                <img src="assets/screens/graph.png" alt="Knowledge Graph & GraphRAG" />
+                <p class="screen-sub">Tổng hợp thực thể liên tài liệu · Tự tìm bổ sung trên arXiv qua CRAG</p>
               </div>
-              <div class="screen-card amber">
-                <div class="screen-head">3. Soạn thảo LaTeX (Self-Heal)</div>
-                <img src="assets/screens/writing_paper.png" alt="Soạn thảo LaTeX" />
-                <p class="screen-sub">Soạn bài có căn cứ · Tự sửa lỗi biên dịch Sandbox</p>
+              <div class="screen-card navy">
+                <div class="screen-head">3. Agentic LaTeX Co-Authoring</div>
+                <img src="assets/screens/writing_paper.png" alt="Agentic LaTeX Co-Authoring" />
+                <p class="screen-sub">Đồng bộ trích dẫn BibTeX · ReAct tự sửa lỗi biên dịch trong MicroVM</p>
               </div>
             </div>
-            <p class="fig-caption">Hình 8: Giao diện thực tế ba phân hệ của VeriScholar (100 bài báo arXiv)</p>
+            <p class="fig-caption">Hình 9: Môi trường thực thi của VeriScholar trên 100 bài báo arXiv (22.438 chunks · 2.652 entities)</p>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">12 / 16</span>
+          <span class="slide-num-pill">13 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 11 / 13: 5. DEMO & KẾT QUẢ THỰC NGHIỆM — ĐÁNH GIÁ THỰC NGHIỆM -->
-      <section class="slide" data-kind="content" data-section="4" data-notes="Thực nghiệm đối chứng (Ablation Study) trên 36 truy vấn chuẩn: tìm kiếm kết hợp trong VeriScholar nâng Recall@5 từ 80.56% (Dense) và 83.33% (BM25) lên 94.44%, độ trễ 93.95 ms. Độ bám sát nguồn đạt 97.75%, khớp tọa độ PDF đạt IoU 0.88, tự sửa lỗi LaTeX đạt 96% và 580 ca kiểm thử tự động vượt qua 100%.">
+      <!-- SLIDE 13 / 16: 5. DEMO & KẾT QUẢ THỰC NGHIỆM — ĐÁNH GIÁ THỰC NGHIỆM -->
+      <section class="slide" data-kind="content" data-section="4" data-notes="Thực nghiệm đối chứng (Ablation Study) trên tập 36 truy vấn học thuật chuẩn cho thấy: Dense Vector Search đạt Recall@5 80.56%, Sparse Lexical BM25 đạt 83.33%; khi kết hợp Hybrid RRF (k=60) và Cross-Encoder Reranker trong VeriScholar, Recall@5 đạt 94.44% (+13.88% so với Dense baseline), MRR@10 và nDCG@10 cùng đạt 0.9444 với độ trễ trung vị P50 chỉ 93.95 ms. Bốn chỉ số kiểm định hệ thống đều vượt ngưỡng thiết kế: Citation Groundedness đạt 97.75%, độ khớp 2D Bbox đạt IoU 0.88 (vượt mục tiêu 0.85), tỷ lệ LaTeX Self-Healing đạt 96.0% (24/25 ca lỗi) và toàn bộ 580/580 ca kiểm thử tự động pass 100%.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
@@ -569,7 +657,7 @@
             <table class="bench-table">
               <thead>
                 <tr>
-                  <th>Cấu hình Truy xuất</th>
+                  <th>Cấu hình truy xuất (Retrieval Pipeline)</th>
                   <th>Recall@5</th>
                   <th>MRR@10</th>
                   <th>nDCG@10</th>
@@ -578,14 +666,14 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Dense Vector Search</td>
+                  <td>Dense Vector Search (HNSW)</td>
                   <td>80.56%</td>
                   <td>0.7882</td>
                   <td>0.7985</td>
                   <td>65.12 ms</td>
                 </tr>
                 <tr>
-                  <td>Sparse Keyword (BM25)</td>
+                  <td>Sparse Lexical Search (BM25)</td>
                   <td>83.33%</td>
                   <td>0.7964</td>
                   <td>0.8241</td>
@@ -593,133 +681,175 @@
                 </tr>
                 <tr class="highlight-row">
                   <td>VeriScholar (Hybrid RRF k=60 + Reranker)</td>
-                  <td>94.44%</td>
+                  <td>94.44% <span class="delta-pill">+13.88%</span></td>
                   <td>0.9444</td>
                   <td>0.9444</td>
                   <td>93.95 ms</td>
                 </tr>
               </tbody>
             </table>
-            <p class="fig-caption">Bảng 1: Đánh giá đối chứng (Ablation Study) trên 36 truy vấn học thuật chuẩn</p>
+            <p class="fig-caption">Bảng 1: Kết quả đánh giá đối chứng (Ablation Study) trên 36 truy vấn học thuật chuẩn</p>
           </div>
 
           <div class="metric-legend">
-            <div><strong>Recall@5:</strong> Tỷ lệ truy hồi đúng tài liệu mục tiêu trong Top 5 kết quả.</div>
-            <div><strong>MRR@10:</strong> Chỉ số đánh giá thứ hạng kết quả đúng đầu tiên (Top 10).</div>
-            <div><strong>nDCG@10:</strong> Chất lượng xếp hạng tổng thể theo độ liên quan (Top 10).</div>
-            <div><strong>P50 Latency / IoU:</strong> Độ trễ truy vấn trung vị / Độ chồng khớp vùng tọa độ PDF.</div>
+            <div><strong>Recall@5:</strong> Tỷ lệ tìm đúng đoạn văn bản gốc (Ground-Truth Chunk) trong Top 5.</div>
+            <div><strong>MRR@10 &amp; nDCG@10:</strong> Mức độ ưu tiên đưa đoạn văn đúng lên các vị trí đầu Top 10.</div>
+            <div><strong>Citation Grounding:</strong> Tỷ lệ thông tin trong câu trả lời có căn cứ từ văn bản gốc.</div>
+            <div><strong>P50 Latency &amp; IoU:</strong> Độ trễ truy xuất trung vị &amp; Độ trùng khớp khung tọa độ 2D PDF.</div>
           </div>
 
           <div class="metric-badges">
             <div class="metric-pill">
               <span class="metric-kpi-label">Citation Grounding</span>
               <span class="metric-kpi-value teal">97.75%</span>
+              <span class="metric-kpi-sub">Độ bám sát bằng chứng gốc</span>
             </div>
             <div class="metric-pill">
-              <span class="metric-kpi-label">PDF Bbox Alignment (IoU)</span>
+              <span class="metric-kpi-label">2D Bbox Alignment (IoU)</span>
               <span class="metric-kpi-value">0.88</span>
+              <span class="metric-kpi-sub">Vượt ngưỡng thiết kế ≥ 0.85</span>
             </div>
             <div class="metric-pill">
               <span class="metric-kpi-label">LaTeX Self-Healing</span>
               <span class="metric-kpi-value teal">96.0%</span>
+              <span class="metric-kpi-sub">Phục hồi 24/25 ca lỗi biên dịch</span>
             </div>
             <div class="metric-pill">
               <span class="metric-kpi-label">Automated Test Suite</span>
               <span class="metric-kpi-value">580 / 580</span>
+              <span class="metric-kpi-sub">100% Pass (Pytest &amp; Vitest)</span>
             </div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">13 / 16</span>
+          <span class="slide-num-pill">14 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 14 / 16: 6. HẠN CHẾ HIỆN TẠI (CHUẨN KỸ THUẬT & HỌC THUẬT) -->
-      <section class="slide" data-kind="content" data-section="5" data-notes="Bên cạnh các kết quả đạt được, em cũng nhìn nhận thẳng thắn bốn hạn chế hiện tại của hệ thống: thứ nhất là quy mô kiểm thử thực tế còn hạn chế, hệ thống mới được đánh giá trên kiểm thử tự động và quy mô nhóm nhỏ chứ chưa trải qua kiểm thử tải lớn với nhiều người dùng đồng thời; thứ hai là chi phí duy trì máy chủ, API mô hình ngôn ngữ và môi trường Sandbox còn cao khi triển khai diện rộng; thứ ba là luồng suy luận AI và biên dịch vẫn phụ thuộc dịch vụ đám mây bên ngoài; và thứ tư là quy trình bóc tách hiện tối ưu cho PDF số hóa chuẩn, chưa hỗ trợ OCR cho tài liệu ảnh quét mờ.">
+      <!-- SLIDE 14 / 16: 6. HẠN CHẾ KỸ THUẬT HIỆN TẠI — BẢNG ENGINEERING REVIEW 4 DÒNG -->
+      <section class="slide" data-kind="content" data-section="5" data-notes="Đánh giá khách quan dưới góc độ kỹ thuật hệ thống, đồ án hiện tồn tại 4 giới hạn cần tiếp tục hoàn thiện: Thứ nhất về kiểm thử tải, hệ thống mới được đánh giá trên bộ truy vấn chuẩn và quy mô nhỏ nên chưa đo kiểm giới hạn chịu tải đa người dùng đồng thời; Thứ hai về chỉ mục đa người dùng, Vector Index đang phân lập theo từng tài khoản nên chưa tái sử dụng embedding khi nhiều người dùng cùng đọc một bài báo; Thứ ba về tự chủ hạ tầng, luồng suy luận LLM và biên dịch E2B Sandbox còn phụ thuộc Cloud API bên thứ ba gây phát sinh chi phí token và đòi hỏi kết nối mạng ngoài; và Thứ tư về định dạng tài liệu, bộ phân tách 2 cột hiện tối ưu cho native PDF số hóa, chưa tích hợp nhận dạng quang học OCR cho tài liệu bản quét ảnh.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">6. KẾT LUẬN &amp; HƯỚNG PHÁT TRIỂN</span>
-            <h2 class="slide-title">Hạn chế hiện tại của hệ thống</h2>
+            <h2 class="slide-title">Hạn chế kỹ thuật hiện tại</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
         <div class="slide-body">
-          <div class="pain-grid-4">
-            <div class="pain-card c-red">
-              <span class="pain-stage">Hạn chế 1 · Phạm vi kiểm thử</span>
-              <h3 class="card-heading">Chưa kiểm thử vận hành diện rộng</h3>
-              <p class="content-line level-2">Mới đánh giá ở quy mô nhỏ, chưa kiểm thử tải lớn.</p>
-            </div>
-            <div class="pain-card c-orange">
-              <span class="pain-stage">Hạn chế 2 · Chi phí hạ tầng</span>
-              <h3 class="card-heading">Chi phí duy trì dịch vụ còn cao</h3>
-              <p class="content-line level-2">Chi phí máy chủ, API và Sandbox cao khi mở rộng.</p>
-            </div>
-            <div class="pain-card c-amber">
-              <span class="pain-stage">Hạn chế 3 · Hạ tầng bên ngoài</span>
-              <h3 class="card-heading">Phụ thuộc dịch vụ đám mây</h3>
-              <p class="content-line level-2">Suy luận AI và biên dịch phụ thuộc dịch vụ ngoài.</p>
-            </div>
-            <div class="pain-card c-purple">
-              <span class="pain-stage">Hạn chế 4 · Định dạng tài liệu</span>
-              <h3 class="card-heading">Chưa hỗ trợ tài liệu bản quét</h3>
-              <p class="content-line level-2">Tối ưu PDF số hóa, chưa hỗ trợ OCR bản quét mờ.</p>
-            </div>
+          <div class="limit-table-card">
+            <table class="limit-table">
+              <thead>
+                <tr>
+                  <th style="width: 26%;">Khía cạnh kỹ thuật</th>
+                  <th style="width: 34%;">Hạn chế hiện tại</th>
+                  <th style="width: 40%;">Nguyên nhân &amp; Tác động hệ thống</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><div class="limit-aspect"><span class="limit-dot d-red"></span>Kiểm thử tải (Load)</div></td>
+                  <td class="limit-issue">Chưa kiểm thử chịu tải đồng thời lớn</td>
+                  <td>Mới đánh giá trên bộ truy vấn chuẩn và nhóm nhỏ; chưa đo kiểm chịu tải đa người dùng đồng thời.</td>
+                </tr>
+                <tr>
+                  <td><div class="limit-aspect"><span class="limit-dot d-orange"></span>Chỉ mục Vector Index</div></td>
+                  <td class="limit-issue">Lưu chỉ mục riêng theo từng tài khoản</td>
+                  <td>Chưa tái sử dụng embedding khi nhiều người dùng cùng đọc một bài báo, làm tăng chi phí lưu trữ.</td>
+                </tr>
+                <tr>
+                  <td><div class="limit-aspect"><span class="limit-dot d-amber"></span>Tự chủ hạ tầng AI</div></td>
+                  <td class="limit-issue">Phụ thuộc Cloud API &amp; E2B Sandbox</td>
+                  <td>Quá trình suy luận LLM và biên dịch LaTeX phát sinh chi phí token và phụ thuộc dịch vụ bên thứ ba.</td>
+                </tr>
+                <tr>
+                  <td><div class="limit-aspect"><span class="limit-dot d-purple"></span>Định dạng PDF đầu vào</div></td>
+                  <td class="limit-issue">Chưa xử lý tài liệu PDF dạng ảnh quét</td>
+                  <td>Thuật toán tách bố cục 2 cột tối ưu cho native PDF số hóa, chưa tích hợp mô-đun OCR.</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
 
           <div class="bridge-strip">
-            Các hạn chế trên là cơ sở trực tiếp để xác định lộ trình phát triển tiếp theo theo hướng Mã nguồn mở (Open-Source).
+            Các giới hạn trên là cơ sở trực tiếp để thiết kế lộ trình phát triển 3 giai đoạn theo mô hình Mã nguồn mở (Open-Source).
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">14 / 16</span>
+          <span class="slide-num-pill">15 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 15 / 16: 6. KẾT LUẬN & HƯỚNG PHÁT TRIỂN -->
-      <section class="slide" data-kind="content" data-section="5" data-notes="Tóm lại, đồ án đã hoàn thành các mục tiêu đề ra: xây dựng hoàn chỉnh nền tảng VeriScholar gồm bốn phân hệ nghiên cứu khép kín, vận dụng đồng bộ Advanced RAG, CRAG, GraphRAG và Agentic RAG, đồng thời được kiểm chứng bằng thực nghiệm định lượng. Về hướng phát triển, em định hướng công bố VeriScholar thành dự án mã nguồn mở kèm tài liệu tự triển khai cho các nhóm nghiên cứu và phòng Lab; tích hợp mô hình ngôn ngữ nội bộ cùng TeX Live tại chỗ để giảm phụ thuộc chi phí đám mây; và mở rộng tích hợp OCR cho tài liệu bản quét cùng tính năng cộng tác soạn thảo đa tác giả.">
+      <!-- SLIDE 15 / 16: 6. KẾT LUẬN & LỘ TRÌNH 3 PHASE OPEN-SOURCE -->
+      <section class="slide" data-kind="content" data-section="5" data-notes="Tổng kết lại, đồ án đạt được 3 thành tựu cốt lõi: hoàn thiện nền tảng nghiên cứu khép kín 4 phân hệ trên PostgreSQL 16 chuẩn ACID; vận dụng đồng bộ chuỗi kiến trúc Hybrid RAG, CRAG, Knowledge Graph và ReAct ánh xạ 2D Bounding Box; và kiểm chứng định lượng với Recall@5 94.44%, Citation Grounding 97.75%, LaTeX Self-Healing 96.0% cùng 580/580 ca kiểm thử đạt chuẩn. Về định hướng tương lai, em hoạch định lộ trình 3 giai đoạn theo mô hình Open-Source: Phase 1 phát hành Docker Self-Hosted cho phòng Lab và chia sẻ Global Vector Index qua CAS SHA-256; Phase 2 tích hợp Local LLM (vLLM/Ollama) cùng cụm TeX Live cô lập nội bộ để tối ưu chi phí và bảo mật; và Phase 3 bổ sung Document Layout OCR cho PDF ảnh quét kết hợp đồng biên soạn LaTeX thời gian thực qua CRDT.">
         <header class="slide-topbar">
           <div class="corner-logo"><img src="assets/logos/logo_humg.png" alt="HUMG" /></div>
           <div class="topbar-center">
             <span class="section-badge">6. KẾT LUẬN &amp; HƯỚNG PHÁT TRIỂN</span>
-            <h2 class="slide-title">Kết luận &amp; Hướng phát triển</h2>
+            <h2 class="slide-title">Kết luận &amp; Lộ trình phát triển</h2>
           </div>
           <div class="corner-logo"><img src="assets/logos/logo_khoa_cntt.png" alt="Khoa CNTT" /></div>
         </header>
 
-        <div class="slide-body">
-          <div class="conclusion-grid">
-            <div class="info-card teal">
-              <h3 class="card-heading">Kết quả đạt được</h3>
-              <ul class="bullet-stack">
-                <li class="concl-item"><strong>Sản phẩm hoàn thiện:</strong> Xây dựng <strong>VeriScholar</strong> hợp nhất 4 phân hệ trên kiến trúc Lục giác chuẩn ACID.</li>
-                <li class="concl-item"><strong>Kiến trúc AI đồng bộ:</strong> Kết hợp <span class="kw-teal">Advanced RAG</span> · <span class="kw">CRAG</span> · <span class="kw">GraphRAG</span> · <span class="kw-amber">Agentic RAG</span> truy vết nguồn gốc.</li>
-                <li class="concl-item"><strong>Hiệu năng kiểm chứng:</strong> Đạt Recall@5 <span class="kw-teal">94.44%</span>, Grounding <span class="kw-teal">97.75%</span>, Self-Heal <span class="kw-teal">96.0%</span> và <span class="kw-teal">580/580</span> test đạt.</li>
-              </ul>
+        <div class="slide-body" style="gap: 24px;">
+          <!-- Top Band: 3 Core Achievements -->
+          <div class="conclusion-band">
+            <span class="band-kicker">Kết quả cốt lõi đạt được</span>
+            <div class="achieve-grid-3">
+              <div class="achieve-card">
+                <h3 class="achieve-title">Kiến trúc sản phẩm hợp nhất</h3>
+                <p class="achieve-desc">Hoàn thiện 4 phân hệ nghiên cứu khép kín theo <strong>Hexagonal Architecture</strong> trên PostgreSQL 16 ACID.</p>
+              </div>
+              <div class="achieve-card">
+                <h3 class="achieve-title">Pipeline Agentic RAG kiểm chứng</h3>
+                <p class="achieve-desc">Kết hợp đồng bộ <span class="kw-teal">Hybrid RAG</span>, <span class="kw">CRAG</span>, <span class="kw">Knowledge Graph</span> &amp; <span class="kw-teal">ReAct</span> kèm đối chiếu 2D Bbox trên PDF.</p>
+              </div>
+              <div class="achieve-card">
+                <h3 class="achieve-title">Bằng chứng thực nghiệm định lượng</h3>
+                <p class="achieve-desc">Recall@5 <strong class="kw-teal">94.44%</strong> · Grounding <strong class="kw-teal">97.75%</strong> · Self-Heal <strong class="kw-teal">96.0%</strong> · <strong class="kw-teal">580 / 580</strong> automated tests.</p>
+              </div>
             </div>
+          </div>
 
-            <div class="info-card amber">
-              <h3 class="card-heading">Định hướng phát triển (Open-Source)</h3>
-              <ul class="bullet-stack">
-                <li class="concl-item"><strong>Phát hành Mã nguồn mở:</strong> Công bố <span class="kw-amber">Open-Source</span> kèm Docker cho nhóm nghiên cứu tự triển khai (Self-Hosted).</li>
-                <li class="concl-item"><strong>Tự chủ hạ tầng AI:</strong> Tích hợp <span class="kw-amber">Local LLM &amp; TeX Live</span> nội bộ nhằm tối ưu chi phí vận hành và chủ quyền dữ liệu.</li>
-                <li class="concl-item"><strong>Mở rộng năng lực xử lý:</strong> Tích hợp <span class="kw-amber">OCR</span> cho tài liệu bản quét và cơ chế cộng tác biên soạn đa tác giả.</li>
-              </ul>
+          <!-- Bottom Band: 3-Phase Open-Source Roadmap -->
+          <div class="conclusion-band">
+            <span class="band-kicker blue">Lộ trình phát triển Mã nguồn mở (Open-Source Roadmap)</span>
+            <div class="roadmap-flow-3">
+              <div class="phase-card">
+                <span class="phase-pill">Phase 01 · Self-Hosted</span>
+                <h3 class="phase-title">Open-Source &amp; Global Index</h3>
+                <p class="phase-desc">Phát hành gói <strong>Docker</strong> cho phòng Lab tự triển khai; chia sẻ Vector Index toàn cục qua mã băm CAS SHA-256.</p>
+              </div>
+
+              <div class="flow-arrow">→</div>
+
+              <div class="phase-card">
+                <span class="phase-pill">Phase 02 · On-Premise</span>
+                <h3 class="phase-title">Local LLM &amp; TeX Live Sandbox</h3>
+                <p class="phase-desc">Tích hợp <strong>vLLM / Ollama</strong> và cụm biên dịch TeX Live cô lập nội bộ, chủ động chi phí và bảo mật dữ liệu.</p>
+              </div>
+
+              <div class="flow-arrow">→</div>
+
+              <div class="phase-card">
+                <span class="phase-pill">Phase 03 · Scale &amp; Collab</span>
+                <h3 class="phase-title">Layout OCR &amp; CRDT Realtime</h3>
+                <p class="phase-desc">Bổ sung Document Layout OCR cho PDF ảnh quét và hỗ trợ đồng biên soạn LaTeX thời gian thực qua CRDT.</p>
+              </div>
             </div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span class="slide-num-pill">15 / 16</span>
+          <span class="slide-num-pill">16 / 17</span>
         </footer>
       </section>
 
-      <!-- SLIDE 13 / 13: THANK YOU -->
-      <section class="slide slide-thankyou" data-kind="thankyou" data-notes="Em xin trân trọng cảm ơn Chủ tịch Hội đồng và Quý Thầy Cô đã lắng nghe. Em rất mong nhận được các câu hỏi và ý kiến đóng góp từ Quý Thầy Cô ạ.">
+      <!-- SLIDE 16 / 16: THANK YOU -->
+      <section class="slide slide-thankyou" data-kind="thankyou" data-notes="Trên đây là toàn bộ phần trình bày Đồ án Tốt nghiệp của em. Em xin chân thành cảm ơn Chủ tịch Hội đồng và Quý Thầy Cô đã lắng nghe. Em rất mong nhận được các câu hỏi và ý kiến đóng góp từ Quý Thầy Cô ạ!">
         <header class="cover-topbar">
           <div class="cover-logo-box"><img src="assets/logos/logo_humg.png" alt="Logo HUMG" /></div>
           <div class="cover-inst">
@@ -745,7 +875,7 @@
           </div>
         </div>
 
-        <span class="slide-num-pill cover-num">16 / 16</span>
+        <span class="slide-num-pill cover-num">17 / 17</span>
       </section>
 
     </div>
@@ -754,9 +884,9 @@
   <!-- Presenter Controls (Auto-hides completely in Fullscreen) -->
   <nav class="deck-controls" aria-label="Presentation Controls">
     <button type="button" class="ctrl-btn" data-deck-action="prev">Prev</button>
-    <span id="deck-status" class="ctrl-status">1 / 16</span>
+    <span id="deck-status" class="ctrl-status">1 / 17</span>
     <button type="button" class="ctrl-btn" data-deck-action="next">Next</button>
-    <button type="button" class="ctrl-btn" data-deck-action="notes" title="Speaker Notes (N)">Notes</button>
+    <button type="button" class="ctrl-btn" data-deck-action="notes" title="Ghi chú thuyết trình (N)">Notes</button>
     <button type="button" class="ctrl-btn" data-deck-action="grid">Slide Grid</button>
     <button type="button" class="ctrl-btn" data-deck-action="backup">Q&amp;A Backup</button>
     <button type="button" class="ctrl-btn" data-deck-action="fullscreen">Fullscreen</button>
@@ -765,46 +895,64 @@
 
   <aside id="speaker-notes-bar" class="speaker-notes-bar" aria-label="Speaker Notes">
     <div class="notes-header">
-      <span>Speaker Notes (Press N to hide)</span>
-      <button type="button" class="ctrl-btn" data-deck-action="notes">Close</button>
+      <span>Ghi chú người trình bày (Nhấn N để ẩn · Nhấn P để tạm dừng hiệu ứng sơ đồ)</span>
+      <button type="button" class="ctrl-btn" data-deck-action="notes">Đóng</button>
     </div>
     <p id="speaker-notes-text" class="notes-text"></p>
   </aside>
 
   <aside id="slide-grid-overlay" class="slide-grid-overlay" aria-label="Slide Grid">
     <div class="grid-header">
-      <h2>Slide Grid (Press Esc or G to close)</h2>
-      <button type="button" class="ctrl-btn" data-deck-action="grid">Close</button>
+      <h2>Danh sách 17 Slide (Nhấn Esc hoặc G để đóng)</h2>
+      <button type="button" class="ctrl-btn" data-deck-action="grid">Đóng</button>
     </div>
     <div id="grid-cards" class="grid-cards"></div>
   </aside>
 
   <aside id="qa-backup-overlay" class="qa-backup-overlay" aria-label="Q&amp;A Backup">
     <div class="grid-header">
-      <h2>Q&amp;A Backup (Press Esc or B to close)</h2>
-      <button type="button" class="ctrl-btn" data-deck-action="backup">Close</button>
+      <h2>Ngân hàng Phản biện Hội đồng — Q&amp;A Backup (Nhấn Esc hoặc B để đóng)</h2>
+      <button type="button" class="ctrl-btn" data-deck-action="backup">Đóng</button>
     </div>
     <div class="qa-layout">
       <div class="qa-panel">
-        <h3>Câu hỏi Phản biện Trọng tâm</h3>
-        <div class="qa-card">
-          <div class="qa-q">1. Tại sao cần tách từ Naive RAG → Advanced RAG → GraphRAG → Agentic RAG?</div>
-          <div class="qa-a">Mỗi phiên bản chỉ thêm đúng một thành phần giải quyết bài toán lớn hơn: Naive RAG (đọc có căn cứ) → Advanced RAG (+Overlap, BM25, RRF, Rerank cho ít bài chính xác) → GraphRAG (+Knowledge Graph cho cả thư viện) → Agentic RAG (+Tools &amp; ReAct viết bài không bịa số liệu).</div>
-        </div>
-        <div class="qa-card">
-          <div class="qa-q">2. Tại sao chọn PostgreSQL 16 + pgvector thay vì tách riêng Pinecone và Neo4j?</div>
-          <div class="qa-a">Hợp nhất 20 bảng quan hệ, chỉ mục vector 1536d và đồ thị 4 thực thể trong cùng giao dịch ACID, tránh lệch dữ liệu khi cập nhật bài báo và đơn giản hóa vận hành.</div>
+        <h3>6 Câu hỏi Phản biện Kỹ thuật Trọng tâm</h3>
+        <div class="qa-cards-grid">
+          <div class="qa-card">
+            <div class="qa-q">1. Tại sao cần kết hợp cả Naive → Advanced → CRAG → GraphRAG → Agentic &amp; ReAct?</div>
+            <div class="qa-a">Mỗi tầng giải quyết đúng giới hạn kiến trúc của tầng trước: Advanced RAG bắt chính xác ký hiệu/công thức trong từng bài; CRAG lọc ngữ cảnh nhiễu và mở rộng truy vấn arXiv; GraphRAG tổng hợp thực thể liên tài liệu; còn Agentic RAG + ReAct điều phối công cụ biên soạn và tự sửa lỗi LaTeX.</div>
+          </div>
+          <div class="qa-card">
+            <div class="qa-q">2. Tại sao chọn PostgreSQL 16 + pgvector thay vì tách riêng Pinecone và Neo4j?</div>
+            <div class="qa-a">Hợp nhất 20 bảng quan hệ, chỉ mục vector HNSW 1536 chiều và lược đồ Knowledge Graph 4 thực thể trong cùng một giao dịch ACID — triệt tiêu lỗi bất nhất dữ liệu liên kho khi cập nhật/xóa tài liệu và giảm độ phức tạp vận hành.</div>
+          </div>
+          <div class="qa-card">
+            <div class="qa-q">3. Vì sao trên Bảng 1 cả Recall@5, MRR@10 và nDCG@10 đều hội tụ tại 94.44% (0.9444)?</div>
+            <div class="qa-a">Bộ benchmark gồm 36 truy vấn chuẩn định vị phân đoạn đích duy nhất (single ground-truth chunk): nhờ RRF (k=60) kết hợp Cross-Encoder Reranker, cả 34/36 truy vấn đúng đều được xếp hạng ngay tại Top-1 (34/36 = 0.9444) và 2 ca khó nằm ngoài Top-10.</div>
+          </div>
+          <div class="qa-card">
+            <div class="qa-q">4. Pipeline ánh xạ tọa độ 2D Bounding Box (IoU = 0.88) trên PDF 2 cột hoạt động như thế nào?</div>
+            <div class="qa-a">Parser phân tách bố cục cột trái/phải theo ngưỡng trục hoành (mid_x = 250) trước khi thực hiện semantic chunking để bảo toàn thứ tự đọc của ấn phẩm IEEE/ACM, đồng thời gắn siêu dữ liệu tọa độ chuẩn hóa [x0, y0, x1, y1] cho từng chunk.</div>
+          </div>
+          <div class="qa-card">
+            <div class="qa-q">5. Vì sao quá trình biên dịch LaTeX phải cô lập trong E2B MicroVM Sandbox?</div>
+            <div class="qa-a">Trình biên dịch TeX tiềm ẩn rủi ro thực thi lệnh hệ thống từ xa (RCE qua shell-escape) nếu chạy trực tiếp trên API server. E2B MicroVM cô lập hoàn toàn không gian kernel/filesystem cho mỗi phiên biên dịch, kết hợp trần bước lặp ReAct (Max Iterations).</div>
+          </div>
+          <div class="qa-card">
+            <div class="qa-q">6. Khác biệt kiến trúc của VeriScholar so với ChatPDF, NotebookLM và Overleaf?</div>
+            <div class="qa-a">ChatPDF/NotebookLM thiếu môi trường biên dịch học thuật và Knowledge Graph tường minh; Overleaf mạnh về soạn thảo nhưng tách rời kho tri thức RAG. VeriScholar hợp nhất Deep Reading 2D Bbox, GraphRAG, Dual-Layer Study Studio và Self-Healing LaTeX.</div>
+          </div>
         </div>
       </div>
 
       <div class="qa-panel">
         <h3>Sơ đồ Archify Tương tác (Zoom khi hỏi đáp)</h3>
         <div class="qa-trace-list">
-          <a class="qa-trace-item" href="archify-interactive/02-rag-architecture.html" target="_blank" rel="noopener"><span>02 · RAG Architecture</span><span>Open ↗</span></a>
-          <a class="qa-trace-item" href="archify-interactive/10-rag-vs-graphrag.html" target="_blank" rel="noopener"><span>10 · GraphRAG 4-Entity Graph</span><span>Open ↗</span></a>
-          <a class="qa-trace-item" href="archify-interactive/07-agentic-rag-react-branches.html" target="_blank" rel="noopener"><span>07 · Agentic RAG &amp; ReAct</span><span>Open ↗</span></a>
-          <a class="qa-trace-item" href="archify-interactive/04-overall-ai-architecture.html" target="_blank" rel="noopener"><span>04 · Overall 2-Phase VeriScholar</span><span>Open ↗</span></a>
-          <a class="qa-trace-item" href="archify-interactive/11-tech-stack-hexagonal.html" target="_blank" rel="noopener"><span>11 · Hexagonal Tech Stack</span><span>Open ↗</span></a>
+          <a class="qa-trace-item" href="archify-interactive/02-rag-architecture.html" target="_blank" rel="noopener"><span>02 · RAG Architecture</span><span>Mở ↗</span></a>
+          <a class="qa-trace-item" href="archify-interactive/10-rag-vs-graphrag.html" target="_blank" rel="noopener"><span>10 · GraphRAG 4-Entity Graph</span><span>Mở ↗</span></a>
+          <a class="qa-trace-item" href="archify-interactive/07-agentic-rag-react-branches.html" target="_blank" rel="noopener"><span>07 · Agentic RAG &amp; ReAct</span><span>Mở ↗</span></a>
+          <a class="qa-trace-item" href="archify-interactive/04-overall-ai-architecture.html" target="_blank" rel="noopener"><span>04 · Overall 2-Phase VeriScholar</span><span>Mở ↗</span></a>
+          <a class="qa-trace-item" href="archify-interactive/11-tech-stack-hexagonal.html" target="_blank" rel="noopener"><span>11 · Hexagonal Tech Stack</span><span>Mở ↗</span></a>
         </div>
       </div>
     </div>
