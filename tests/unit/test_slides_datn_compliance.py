@@ -279,9 +279,9 @@ def test_deck_keyboard_handler_does_not_hijack_focused_buttons_or_open_grid():
     const htmlPath = path.resolve('slides-datn/index.html');
     const raw = fs.readFileSync(htmlPath, 'utf8');
     const script = `<script>window.addEventListener('load', () => {
-      const gridBtn = document.querySelector('[data-deck-action="grid"]');
-      gridBtn.focus();
-      gridBtn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+      const ctrlBtn = document.querySelector('[data-deck-action="fullscreen"]');
+      ctrlBtn.focus();
+      ctrlBtn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
       const afterSpaceOnBtn = document.getElementById('deck-status').textContent;
       window.SlideDeck.toggleGrid(true);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));

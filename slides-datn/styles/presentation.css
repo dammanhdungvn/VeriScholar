@@ -306,11 +306,20 @@ body {
 }
 
 .slide-title {
-  font-size: 54px;
+  font-size: 53px;
   font-weight: 800;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
+  line-height: 1.14;
+  letter-spacing: -0.015em;
   color: var(--navy);
+  text-transform: uppercase;
+}
+
+.slide-subtitle {
+  font-size: 27px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+  color: var(--blue);
 }
 
 .slide-body {
