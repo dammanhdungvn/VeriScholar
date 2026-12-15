@@ -322,6 +322,159 @@ body {
   color: var(--blue);
 }
 
+/* Sub-heading positioned right above the content/table (NOT hugging top header) */
+.body-subhead {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--blue);
+  letter-spacing: -0.005em;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: -6px;
+}
+
+.body-subhead::before {
+  content: "";
+  width: 6px;
+  height: 26px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, var(--blue) 0%, var(--teal) 100%);
+  flex-shrink: 0;
+}
+
+/* Slide 3: 4-Stage Broken Academic Research Lifecycle (mirrors Slide 4's closed loop!) */
+.gap-flow-4 {
+  display: grid;
+  grid-template-columns: 1fr 28px 1fr 28px 1fr 28px 1fr;
+  align-items: stretch;
+  width: 100%;
+}
+
+.gap-break {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 900;
+  color: #DC2626;
+  opacity: 0.72;
+}
+
+.gap-card {
+  background: #FFFFFF;
+  border: 1.5px solid #E2E8F0;
+  border-top: 6px solid #DC2626;
+  border-radius: 16px;
+  padding: 24px 22px 20px;
+  min-height: 390px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+}
+
+.gap-card.g-orange { border-top-color: #EA580C; }
+.gap-card.g-blue   { border-top-color: #2563EB; }
+.gap-card.g-purple { border-top-color: #7C3AED; }
+
+.gap-card-top {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gap-stage-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #B91C1C;
+}
+
+.gap-card.g-orange .gap-stage-tag { color: #C2410C; }
+.gap-card.g-blue   .gap-stage-tag { color: #1D4ED8; }
+.gap-card.g-purple .gap-stage-tag { color: #6D28D9; }
+
+.gap-num {
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: #FEE2E2;
+  color: #B91C1C;
+  font-weight: 900;
+}
+
+.gap-card.g-orange .gap-num { background: #FFEDD5; color: #C2410C; }
+.gap-card.g-blue   .gap-num { background: #DBEAFE; color: #1D4ED8; }
+.gap-card.g-purple .gap-num { background: #EDE9FE; color: #6D28D9; }
+
+.gap-title {
+  font-size: 26.5px;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.24;
+}
+
+.gap-desc {
+  font-size: 22.5px;
+  font-weight: 500;
+  color: var(--text-body);
+  line-height: 1.44;
+}
+
+.gap-impact {
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  font-size: 18px;
+  font-weight: 700;
+  color: #991B1B;
+  line-height: 1.32;
+}
+
+.gap-card.g-orange .gap-impact { background: #FFF7ED; border-color: #FED7AA; color: #9A3412; }
+.gap-card.g-blue   .gap-impact { background: #EFF6FF; border-color: #BFDBFE; color: #1E40AF; }
+.gap-card.g-purple .gap-impact { background: #F5F3FF; border-color: #DDD6FE; color: #5B21B6; }
+
+.core-foundation-badge.gap {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #FDE68A;
+}
+
+/* Inline visual progress bar for Slide 12 Recall@5 comparison */
+.recall-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.recall-track {
+  width: 110px;
+  height: 10px;
+  border-radius: 99px;
+  background: #E2E8F0;
+  overflow: hidden;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.recall-fill {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: #64748B;
+}
+
+.recall-fill.best {
+  background: linear-gradient(90deg, #0D9488 0%, #2563EB 100%);
+}
+
 .slide-body {
   flex: 1;
   min-height: 0;
@@ -865,7 +1018,7 @@ body {
 
 .arch-svg-host svg.arch-svg {
   max-width: 100%;
-  max-height: 478px;
+  max-height: 506px;
   width: auto;
   height: auto;
   display: block;

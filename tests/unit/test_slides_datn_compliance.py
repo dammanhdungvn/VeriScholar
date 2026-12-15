@@ -128,8 +128,8 @@ def test_full_datn_deck_passes_khoa_cntt_and_thesis_invariants():
         assert proc.returncode == 0 and report["passed"] is True, (
             f"{target_name} errors: {report.get('errors')}"
         )
-        assert report["slideCount"] == 15
-        assert report["contentSlideCount"] == 13
+        assert report["slideCount"] == 11
+        assert report["contentSlideCount"] == 9
 
     html_text = (SLIDES_DIR / "index.html").read_text(encoding="utf-8")
     for required in (
@@ -137,13 +137,6 @@ def test_full_datn_deck_passes_khoa_cntt_and_thesis_invariants():
         "2221050359",
         "ThS. Vũ Lan Phương",
         "TRƯỜNG ĐẠI HỌC MỎ - ĐỊA CHẤT",
-        "80.56%",
-        "83.33%",
-        "94.44%",
-        "97.75%",
-        "0.88",
-        "96.0%",
-        "580 / 580",
         "Python 3.12",
         "Langfuse",
         "Azure",
@@ -161,7 +154,7 @@ def test_full_datn_deck_passes_khoa_cntt_and_thesis_invariants():
     assert "file://" not in readme and "/home/" not in readme
 
 
-def test_headless_chrome_print_to_pdf_produces_15_pages(tmp_path: Path):
+def test_headless_chrome_print_to_pdf_produces_11_pages(tmp_path: Path):
     pdf_out = tmp_path / "slides.pdf"
     index_uri = (SLIDES_DIR / "index.html").resolve().as_uri()
     proc = subprocess.run(
@@ -180,14 +173,14 @@ def test_headless_chrome_print_to_pdf_produces_15_pages(tmp_path: Path):
     )
     assert proc.returncode == 0 and pdf_out.exists(), proc.stderr
     with fitz.open(pdf_out) as doc:
-        assert len(doc) == 15, f"Expected 15 printed PDF pages, got {len(doc)}"
+        assert len(doc) == 11, f"Expected 11 printed PDF pages, got {len(doc)}"
         for idx, page in enumerate(doc):
             rect = page.rect
             ratio = rect.width / rect.height
             assert 1.70 <= ratio <= 1.85, f"Page {idx + 1} not 16:9: {rect}"
         assert "Đàm Mạnh Dũng" in doc[0].get_text()
-        assert "94.44%" in doc[11].get_text()
-        assert "TRÂN TRỌNG CẢM ƠN" in doc[14].get_text()
+        assert "5. DEMO HỆ THỐNG" in doc[8].get_text()
+        assert "TRÂN TRỌNG CẢM ƠN" in doc[10].get_text()
 
 
 def test_theory_svg_labels_are_projector_legible():
@@ -301,8 +294,8 @@ def test_deck_keyboard_handler_does_not_hijack_focused_buttons_or_open_grid():
     """
     proc = subprocess.run(["node", "-e", probe_js], capture_output=True, text=True, check=True)
     res = json.loads(proc.stdout)
-    assert res["afterSpaceOnBtn"] == "1 / 15", f"Space on focused button hijacked slide: {res}"
-    assert res["afterArrowInGrid"] == "1 / 15", f"ArrowRight inside open Grid hijacked slide: {res}"
+    assert res["afterSpaceOnBtn"] == "1 / 11", f"Space on focused button hijacked slide: {res}"
+    assert res["afterArrowInGrid"] == "1 / 11", f"ArrowRight inside open Grid hijacked slide: {res}"
 
 
 def test_qa_backup_drawer_is_separated_from_main_16_slides_and_print():
