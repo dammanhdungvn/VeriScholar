@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 660" width="1320" height="660">
+  
+  <defs>
+    <style>
+      .f-title { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #0F172A; }
+      .f-zone { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
+      .f-node { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #0F172A; }
+      .f-sub { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #64748B; }
+      .f-edge { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 500; fill: #334155; }
+      .conn { stroke: #1E293B; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-dash { stroke: #D97706; stroke-width: 2; stroke-dasharray: 6 5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .ic { stroke: #0F172A; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <filter id="cardShadow" x="-8%" y="-10%" width="116%" height="128%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#1E293B"/>
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+  </defs>
+  <rect width="1320" height="660" rx="16" fill="#FFFFFF"/>
+
+  <!-- Top Amber Corrective Zone -->
+  
+  <rect x="448" y="22" width="540" height="174" rx="12" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.8"/>
+  <g transform="translate(466, 38) scale(0.95)"><circle cx="12" cy="12" r="9" class="ic"/><ellipse cx="12" cy="12" rx="4" ry="9" class="ic"/><line x1="3" y1="12" x2="21" y2="12" class="ic"/></g>
+  <text x="498" y="56" class="f-zone" font-size="20">Corrective fallback (khi bằng chứng chưa đủ)</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="476" y="86" width="484" height="88" rx="14" fill="#FFFFFF" stroke="#F59E0B" stroke-width="2"/>
+  </g>
+  <g transform="translate(494, 118)"><circle cx="12" cy="12" r="9" class="ic"/><ellipse cx="12" cy="12" rx="4" ry="9" class="ic"/><line x1="3" y1="12" x2="21" y2="12" class="ic"/></g>
+  <text x="738" y="125" text-anchor="middle" class="f-node" font-size="18.5">Query Rewrite + ArXivSearch()</text>
+       <text x="738" y="148" text-anchor="middle" class="f-sub" font-size="15.5">Tự viết lại truy vấn &amp; bổ sung bài báo ngoài kho</text>
+
+  <!-- Main Lavender Verification & Grounding Zone -->
+  
+  <rect x="26" y="232" width="1268" height="404" rx="12" fill="#F3EEFF" stroke="#A78BFA" stroke-width="1.8"/>
+  <g transform="translate(44, 248) scale(0.95)"><path d="M 12 3 L 20 6 V 12 C 20 16.8 16.6 20 12 21.5 C 7.4 20 4 16.8 4 12 V 6 Z" class="ic"/><path d="M 8.5 12 L 11 14.5 L 15.8 9.5" class="ic"/></g>
+  <text x="76" y="266" class="f-zone" font-size="20">Self-Reflection &amp; Citation-Grounded Generation</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="52" y="314" width="172" height="98" rx="14" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2"/>
+  </g>
+  <g transform="translate(70, 351)"><circle cx="12" cy="8" r="4" class="ic"/><path d="M 4 20 C 4 16.2 7.6 14 12 14 C 16.4 14 20 16.2 20 20" class="ic"/></g>
+  <text x="158" y="358" text-anchor="middle" class="f-node" font-size="18.5">Scholar</text>
+       <text x="158" y="381" text-anchor="middle" class="f-sub" font-size="15.5">Question</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="284" y="314" width="246" height="98" rx="14" fill="#FFFFFF" stroke="#60A5FA" stroke-width="2"/>
+  </g>
+  <g transform="translate(302, 351)"><circle cx="10.5" cy="10.5" r="6.5" class="ic"/><line x1="15.5" y1="15.5" x2="21" y2="21" class="ic"/></g>
+  <text x="427" y="358" text-anchor="middle" class="f-node" font-size="18.5">Dual Retrieval</text>
+       <text x="427" y="381" text-anchor="middle" class="f-sub" font-size="15.5">Hybrid + GraphRAG</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="598" y="314" width="234" height="98" rx="14" fill="#FFFFFF" stroke="#F59E0B" stroke-width="2"/>
+  </g>
+  <g transform="translate(616, 351)"><path d="M 12 3 L 20 6 V 12 C 20 16.8 16.6 20 12 21.5 C 7.4 20 4 16.8 4 12 V 6 Z" class="ic"/><path d="M 8.5 12 L 11 14.5 L 15.8 9.5" class="ic"/></g>
+  <text x="735" y="358" text-anchor="middle" class="f-node" font-size="18.5">Self-Reflection</text>
+       <text x="735" y="381" text-anchor="middle" class="f-sub" font-size="15.5">Relevance Grader</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="916" y="314" width="344" height="98" rx="14" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2"/>
+  </g>
+  <g transform="translate(934, 351)"><rect x="4" y="2" width="16" height="20" rx="2" class="ic"/><line x1="8" y1="8" x2="16" y2="8" class="ic"/><line x1="8" y1="12" x2="16" y2="12" class="ic"/><line x1="8" y1="16" x2="12" y2="16" class="ic"/></g>
+  <text x="1108" y="358" text-anchor="middle" class="f-node" font-size="18.5">Prompt Augmentation</text>
+       <text x="1108" y="381" text-anchor="middle" class="f-sub" font-size="15.5">Question + Verified Context</text>
+
+  
+  <g filter="url(#cardShadow)">
+    <rect x="916" y="492" width="236" height="98" rx="14" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2"/>
+  </g>
+  <g transform="translate(934, 529)"><path d="M 12 2 L 14.5 9.5 L 22 12 L 14.5 14.5 L 12 22 L 9.5 14.5 L 2 12 L 9.5 9.5 Z" class="ic"/></g>
+  <text x="1054" y="536" text-anchor="middle" class="f-node" font-size="18.5">Model (GPT-6)</text>
+       <text x="1054" y="559" text-anchor="middle" class="f-sub" font-size="15.5">Grounded Synthesis</text>
+  
+  <g filter="url(#cardShadow)">
+    <rect x="486" y="492" width="346" height="98" rx="14" fill="#FFFFFF" stroke="#34D399" stroke-width="2"/>
+  </g>
+  <g transform="translate(504, 529)"><path d="M 4 11 H 9 V 17 H 4 Z M 9 11 C 9 7 6.5 5 4 5" class="ic"/><path d="M 14 11 H 19 V 17 H 14 Z M 19 11 C 19 7 16.5 5 14 5" class="ic"/></g>
+  <text x="679" y="536" text-anchor="middle" class="f-node" font-size="18.5">Answer + [Cite:N]</text>
+       <text x="679" y="559" text-anchor="middle" class="f-sub" font-size="15.5">Ánh xạ 2D Bbox trên PDF gốc</text>
+
+  <line x1="224" y1="363" x2="280" y2="363" class="conn" marker-end="url(#arr)"/>
+  <line x1="530" y1="363" x2="594" y2="363" class="conn" marker-end="url(#arr)"/>
+  
+  <rect x="529.5" y="350" width="65" height="24" rx="6" fill="#F3EEFF"/>
+  <text x="562" y="367" text-anchor="middle" class="f-edge" font-size="15.5">Top-K</text>
+  <line x1="832" y1="363" x2="912" y2="363" class="conn" marker-end="url(#arr)"/>
+  
+  <rect x="844.4" y="350" width="55.2" height="24" rx="6" fill="#F3EEFF"/>
+  <text x="872" y="367" text-anchor="middle" class="f-edge" font-size="15.5">Pass</text>
+
+  <!-- Fail branch UP -> Corrective Zone -> back to Dual Retrieval -->
+  <path d="M 715 314 V 178" class="conn-dash" marker-end="url(#arr-a)"/>
+  
+  <rect x="661.8" y="201" width="192.4" height="24" rx="6" fill="#FFFFFF"/>
+  <text x="758" y="218" text-anchor="middle" class="f-edge" font-size="15.5">Fail (Thiếu nguồn)</text>
+  <path d="M 476 130 H 417 Q 407 130 407 140 V 310" class="conn-dash" marker-end="url(#arr-a)"/>
+  
+  <rect x="330.4" y="201" width="153.20000000000002" height="24" rx="6" fill="#FFFFFF"/>
+  <text x="407" y="218" text-anchor="middle" class="f-edge" font-size="15.5">Bằng chứng mới</text>
+
+  <!-- Generation & Return to Scholar -->
+  <line x1="1034" y1="412" x2="1034" y2="488" class="conn" marker-end="url(#arr)"/>
+  <line x1="916" y1="541" x2="836" y2="541" class="conn" marker-end="url(#arr)"/>
+  <path d="M 486 541 H 148 Q 138 541 138 531 V 416" class="conn" marker-end="url(#arr)"/>
+
+  <circle r="4.5" fill="#7C3AED" opacity="0.92"><animateMotion dur="5.2s" begin="0s" repeatCount="indefinite" path="M 224 363 H 1034 V 541 H 138 V 416"/></circle>
+  <circle r="4.5" fill="#D97706" opacity="0.92"><animateMotion dur="3.2s" begin="0.8s" repeatCount="indefinite" path="M 715 314 V 130 H 407 V 310"/></circle>
+</svg>

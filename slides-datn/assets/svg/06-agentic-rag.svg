@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 620" width="1320" height="620" class="arch-svg" data-arch="agentic" data-total-steps="11">
+  
+  <defs>
+    <style>
+      .f-zone { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #1E293B; }
+      .f-node { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #0F172A; }
+      .f-sub  { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; fill: #475569; }
+      .f-edge { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 700; fill: #1E293B; }
+      .conn      { stroke: #94A3B8; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-blue { stroke: #93C5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-purp { stroke: #C4B5FD; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-teal { stroke: #5EEAD4; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-amb  { stroke: #FCD34D; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .conn-red  { stroke: #FCA5A5; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .flow-blue { stroke: #2563EB; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-purp { stroke: #7C3AED; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-teal { stroke: #0D9488; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-amb  { stroke: #D97706; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      .flow-red  { stroke: #DC2626; stroke-width: 2.3; stroke-dasharray: 8 14; fill: none; stroke-linecap: round; stroke-linejoin: round; animation: edgeFlow 1.4s linear infinite; }
+      @keyframes edgeFlow { from { stroke-dashoffset: 22; } to { stroke-dashoffset: 0; } }
+      .ic { stroke: #0F172A; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+    <filter id="cardShadow-agentic" x="-10%" y="-12%" width="120%" height="132%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+    <marker id="arr-b-agentic" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563EB"/></marker>
+    <marker id="arr-p-agentic" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7C3AED"/></marker>
+    <marker id="arr-t-agentic" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#0D9488"/></marker>
+    <marker id="arr-a-agentic" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#D97706"/></marker>
+    <marker id="arr-r-agentic" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#DC2626"/></marker>
+  </defs>
+  <rect width="1320" height="620" rx="16" fill="#FFFFFF"/>
+
+  
+  <g>
+    <rect x="26" y="16" width="1268" height="588" rx="14" fill="#F3EEFF" stroke="#A78BFA" stroke-width="1.8"/>
+    <g transform="translate(44, 31) scale(0.95)"><path d="M 20 11 A 8 8 0 0 0 6.3 5.3 L 4 8" class="ic"/><path d="M 4 4 V 8 H 8" class="ic"/><path d="M 4 13 A 8 8 0 0 0 17.7 18.7 L 20 16" class="ic"/><path d="M 20 20 V 16 H 16" class="ic"/></g>
+    <text x="76" y="49" class="f-zone" font-size="19.5">Agentic RAG — Autonomous Planning, ReAct Loop &amp; Evidence Verification</text>
+    <rect x="1086.4" y="29" width="191.6" height="24" rx="12" fill="#6D28D9"/>
+       <text x="1182.2" y="45" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="11.2" letter-spacing="0.4" fill="#FFFFFF">ORCHESTRATES RAG TOOLS</text>
+  </g>
+
+  
+  <g class="arch-node" data-steps="1">
+    <rect class="node-card" x="44" y="232" width="170" height="96" rx="14" fill="#FFFFFF" stroke="#A78BFA" stroke-width="2" filter="url(#cardShadow-agentic)"/>
+    <g transform="translate(58, 268)"><circle cx="12" cy="8" r="4" class="ic"/><path d="M 4 20 C 4 16.2 7.6 14 12 14 C 16.4 14 20 16.2 20 20" class="ic"/></g>
+    <text x="147" y="275" text-anchor="middle" class="f-node" font-size="16.8">User Query</text>
+         <text x="147" y="297" text-anchor="middle" class="f-sub" font-size="14">Input Question</text>
+    
+  </g>
+
+  <!-- NESTED AI AGENT (REACT LOOP: Thought -> Action -> Observation) -->
+  <rect x="250" y="76" width="294" height="376" rx="14" fill="#FAF5FF" stroke="#8B5CF6" stroke-width="1.8"/>
+  <text x="268" y="106" class="f-zone" font-size="17" fill="#5B21B6">AI Agent (ReAct Loop)</text>
+  <rect x="464" y="65" width="70" height="21" rx="10.5" fill="#0F172A"/>
+  <text x="499" y="79.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
+
+  
+  <g class="arch-node" data-steps="2,7">
+    <rect class="node-card" x="286" y="126" width="242" height="80" rx="14" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2" filter="url(#cardShadow-agentic)"/>
+    <g transform="translate(300, 154)"><path d="M 9.5 4 A 3.5 3.5 0 0 0 6 7.5 A 3 3 0 0 0 4.5 13 A 3.5 3.5 0 0 0 8 19 H 11 V 4 Z" class="ic"/><path d="M 14.5 4 A 3.5 3.5 0 0 1 18 7.5 A 3 3 0 0 1 19.5 13 A 3.5 3.5 0 0 1 16 19 H 13 V 4 Z" class="ic"/></g>
+    <text x="425" y="161" text-anchor="middle" class="f-node" font-size="18.2">1. Thought</text>
+         <text x="425" y="183" text-anchor="middle" class="f-sub" font-size="15.2">Plan &amp; Route Tool</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="3,8">
+    <rect class="node-card" x="286" y="238" width="242" height="80" rx="14" fill="#FFFFFF" stroke="#2563EB" stroke-width="2" filter="url(#cardShadow-agentic)"/>
+    <g transform="translate(300, 266)"><path d="M 14.7 6.3 A 4.5 4.5 0 0 0 9.6 12.6 L 4 18.2 L 5.8 20 L 11.4 14.4 A 4.5 4.5 0 0 0 17.7 9.3 L 15.2 11.8 L 12.2 8.8 Z" class="ic"/></g>
+    <text x="425" y="273" text-anchor="middle" class="f-node" font-size="18.2">2. Action</text>
+         <text x="425" y="295" text-anchor="middle" class="f-sub" font-size="15.2">Select &amp; Invoke Tool</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="6">
+    <rect class="node-card" x="286" y="350" width="242" height="80" rx="14" fill="#FFFFFF" stroke="#D97706" stroke-width="2" filter="url(#cardShadow-agentic)"/>
+    <g transform="translate(300, 378)"><path d="M 2 12 C 4.5 7 8 5 12 5 C 16 5 19.5 7 22 12 C 19.5 17 16 19 12 19 C 8 19 4.5 17 2 12 Z" class="ic"/><circle cx="12" cy="12" r="3" class="ic"/></g>
+    <text x="425" y="385" text-anchor="middle" class="f-node" font-size="18.2">3. Observation</text>
+         <text x="425" y="407" text-anchor="middle" class="f-sub" font-size="15.2">Inspect Feedback</text>
+    
+  </g>
+
+  <!-- User Query -> 1. Thought -->
+  
+  <g class="arch-edge" data-steps="1">
+    <path d="M 214 280 H 234 V 158 H 282" class="conn-purp"/>
+    <path d="M 214 280 H 234 V 158 H 282" class="flow-purp" marker-end="url(#arr-p-agentic)"/>
+  </g>
+  <!-- 1. Thought -> 2. Action -->
+  
+  <g class="arch-edge" data-steps="2,7">
+    <path d="M 407 206 V 234" class="conn-purp"/>
+    <path d="M 407 206 V 234" class="flow-purp" marker-end="url(#arr-p-agentic)"/>
+  </g>
+  <!-- 3. Observation -> 1. Thought (internal ReAct iteration) -->
+  
+  <g class="arch-edge" data-steps="6">
+    <path d="M 286 390 H 266 V 182 H 282" class="conn-amb"/>
+    <path d="M 286 390 H 266 V 182 H 282" class="flow-amb" marker-end="url(#arr-a-agentic)"/>
+  </g>
+
+  <!-- RETRIEVAL & EXECUTION TOOLS -->
+  <rect x="584" y="76" width="306" height="376" rx="14" fill="#EBF5FF" stroke="#60A5FA" stroke-width="1.8"/>
+  <text x="604" y="106" class="f-zone" font-size="17" fill="#1E3A8A">Retrieval &amp; Execution Tools</text>
+  
+  <g class="arch-node" data-steps="4">
+    <rect class="node-card" x="600" y="128" width="274" height="86" rx="14" fill="#FFFFFF" stroke="#60A5FA" stroke-width="2" filter="url(#cardShadow-agentic)"/>
+    <g transform="translate(614, 159)"><circle cx="10.5" cy="10.5" r="6.5" class="ic"/><line x1="15.5" y1="15.5" x2="21" y2="21" class="ic"/></g>
+    <text x="755" y="166" text-anchor="middle" class="f-node" font-size="18.2">Advanced RAG</text>
+         <text x="755" y="188" text-anchor="middle" class="f-sub" font-size="15.2">Vector · BM25 · Reranker</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="4">
+    <rect class="node-card" x="600" y="236" width="274" height="86" rx="14" fill="#FFFFFF" stroke="#34D399" stroke-width="2" filter="url(#cardShadow-agentic)"/>
+    <g transform="translate(614, 267)"><circle cx="6" cy="12" r="2.8" class="ic"/><circle cx="18" cy="6" r="2.8" class="ic"/><circle cx="18" cy="18" r="2.8" class="ic"/><line x1="8.6" y1="10.7" x2="15.4" y2="7.3" class="ic"/><line x1="8.6" y1="13.3" x2="15.4" y2="16.7" class="ic"/></g>
+    <text x="755" y="274" text-anchor="middle" class="f-node" font-size="18.2">GraphRAG</text>
+         <text x="755" y="296" text-anchor="middle" class="f-sub" font-size="15.2">Entity &amp; Global Lookup</text>
+    
+  </g>
+  
+  <g class="arch-node" data-steps="9">
+    <rect class="node-card" x="600" y="344" width="274" height="86" rx="14" fill="#FFFFFF" stroke="#F59E0B" stroke-width="2" filter="url(#cardShadow-agentic)"/>
+    <g transform="translate(614, 375)"><path d="M 14.7 6.3 A 4.5 4.5 0 0 0 9.6 12.6 L 4 18.2 L 5.8 20 L 11.4 14.4 A 4.5 4.5 0 0 0 17.7 9.3 L 15.2 11.8 L 12.2 8.8 Z" class="ic"/></g>
+    <text x="755" y="382" text-anchor="middle" class="f-node" font-size="18.2">Execution Tools</text>
+         <text x="755" y="404" text-anchor="middle" class="f-sub" font-size="15.2">Web Fallback · Sandbox</text>
+    <rect x="798" y="333" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="833" y="347.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
+  </g>
+
+  <!-- 2. Action -> 3 Tools -->
+  
+  <g class="arch-edge" data-steps="3">
+    <path d="M 528 260 H 562 V 171 H 596" class="conn-blue"/>
+    <path d="M 528 260 H 562 V 171 H 596" class="flow-blue" marker-end="url(#arr-b-agentic)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="3">
+    <path d="M 528 279 H 596" class="conn-teal"/>
+    <path d="M 528 279 H 596" class="flow-teal" marker-end="url(#arr-t-agentic)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="8">
+    <path d="M 528 298 H 562 V 387 H 596" class="conn-amb"/>
+    <path d="M 528 298 H 562 V 387 H 596" class="flow-amb" marker-end="url(#arr-a-agentic)"/>
+  </g>
+
+  <!-- STANDARD FLOWCHART DECISION DIAMOND -->
+  
+  <g class="arch-node" data-steps="5,10">
+    <polygon class="node-card" points="1100,204 1226,280 1100,356 974,280" fill="#FFFFFF" stroke="#D97706" stroke-width="2.2" stroke-linejoin="round" filter="url(#cardShadow-agentic)"/>
+    <text x="1100" y="276" text-anchor="middle" class="f-node" font-size="17">Evidence Evaluator</text>
+    <text x="1100" y="297" text-anchor="middle" class="f-sub" font-size="14">Sufficient?</text>
+    <rect x="1065" y="189" width="70" height="21" rx="10.5" fill="#0F172A"/>
+         <text x="1100" y="203.5" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="11" fill="#FFFFFF">+ ADDED</text>
+  </g>
+
+  
+  <g class="arch-node" data-steps="11">
+    <rect class="node-card" x="980" y="434" width="240" height="92" rx="14" fill="#FFFFFF" stroke="#34D399" stroke-width="2" filter="url(#cardShadow-agentic)"/>
+    <g transform="translate(994, 468)"><circle cx="12" cy="12" r="9" class="ic"/><polyline points="8,12.5 11,15.5 16.5,9.5" class="ic"/></g>
+    <text x="1118" y="475" text-anchor="middle" class="f-node" font-size="18.2">Final Answer</text>
+         <text x="1118" y="497" text-anchor="middle" class="f-sub" font-size="15.2">Grounded Response</text>
+    
+  </g>
+
+  <!-- Tools -> Decision Diamond -->
+  
+  <g class="arch-edge" data-steps="4">
+    <path d="M 874 171 H 930 V 262 H 970" class="conn-blue"/>
+    <path d="M 874 171 H 930 V 262 H 970" class="flow-blue" marker-end="url(#arr-b-agentic)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="4">
+    <path d="M 874 279 H 970" class="conn-teal"/>
+    <path d="M 874 279 H 970" class="flow-teal" marker-end="url(#arr-t-agentic)"/>
+  </g>
+  
+  <g class="arch-edge" data-steps="9">
+    <path d="M 874 387 H 930 V 298 H 970" class="conn-amb"/>
+    <path d="M 874 387 H 930 V 298 H 970" class="flow-amb" marker-end="url(#arr-a-agentic)"/>
+  </g>
+
+  <!-- YES -> Final Answer -->
+  
+  <g class="arch-edge" data-steps="10">
+    <path d="M 1100 356 V 430" class="conn-teal"/>
+    <path d="M 1100 356 V 430" class="flow-teal" marker-end="url(#arr-t-agentic)"/>
+  </g>
+  
+  <rect x="1127" y="379" width="46" height="25" rx="6" fill="#ECFDF5"/>
+  <text x="1150" y="397" text-anchor="middle" class="f-edge" font-size="15" fill="#047857">YES</text>
+
+  <!-- NO -> Feedback Loop back into 3. Observation -->
+  
+  <g class="arch-edge" data-steps="5">
+    <path d="M 1226 280 H 1264 Q 1272 280 1272 288 V 554 Q 1272 564 1262 564 H 417 Q 407 564 407 554 V 434" class="conn-amb"/>
+    <path d="M 1226 280 H 1264 Q 1272 280 1272 288 V 554 Q 1272 564 1262 564 H 417 Q 407 564 407 554 V 434" class="flow-amb" marker-end="url(#arr-a-agentic)"/>
+  </g>
+  
+  <rect x="609.3" y="551" width="381.4" height="25" rx="6" fill="#FFFBEB"/>
+  <text x="800" y="569" text-anchor="middle" class="f-edge" font-size="15" fill="#B45309">NO · Refine plan &amp; select another tool</text>
+</svg>

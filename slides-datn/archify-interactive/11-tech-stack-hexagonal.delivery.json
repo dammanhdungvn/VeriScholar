@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ca3f51a6-b24d-4621-b57f-26356dee5dfb",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/dammanhdungvn/Downloads/Workspace/VeriScholar/slides-datn/archify-ir/11-tech-stack-hexagonal.json",
+  "output": "/home/dammanhdungvn/Downloads/Workspace/VeriScholar/slides-datn/archify-interactive/11-tech-stack-hexagonal.html",
+  "specification": {
+    "sha256": "1d400c17f6a3532e006cfee843c12e622896903e7aa953e07ddd4ef237de3782",
+    "bytes": 3698
+  },
+  "artifact": {
+    "sha256": "29de558fa4c992dfa97b87246e55a32da19002d1161476a2230a220b6d5ae36d",
+    "bytes": 950362
+  }
+}
