@@ -2,7 +2,7 @@
 
 # VeriScholar
 
-**Nền Tảng Mã Nguồn Mở Hỗ Trợ Nghiên Cứu Khoa Học, Đồ Thị Tri Thức & Đồng Soạn Thảo LaTeX**  
+**Nền Tảng Mã Nguồn Mở Hỗ Trợ Nghiên Cứu Khoa Học, Knowledge Graph & Đồng Soạn Thảo LaTeX**  
 *Kiến trúc Agentic RAG 2 Pha với Trích Dẫn Tọa Độ 2D BBox, GraphRAG 4 Thực Thể và Biên Dịch LaTeX Tự Phục Hồi*
 
 **[🇬🇧 English](README.md)** • **🇻🇳 Tiếng Việt**
@@ -16,13 +16,13 @@
 [![Docker Compose](https://img.shields.io/badge/Docker-Multi--Mode-2496ED.svg?logo=docker&logoColor=white)](docker-compose.yml)
 [![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg?logo=ruff&logoColor=white)](https://github.com/astral-sh/ruff)
 
-[Demo Sản Phẩm](#-demo-sản-phẩm) •
-[Không Gian Làm Việc](#-các-không-gian-nghiên-cứu-hợp-nhất) •
-[Kiến Trúc](#-kiến-trúc-hệ-thống) •
-[Chạy Nhanh](#-hướng-dẫn-chạy-nhanh) •
-[Cấu Hình](#-cấu-hình-môi-trường) •
-[4 Cổng Kiểm Định](#-4-cổng-xác-minh-chất-lượng) •
-[Tài Liệu](#-tài-liệu-kỹ-thuật) •
+[Demo Sản Phẩm](#demo-sản-phẩm) •
+[Không Gian Làm Việc](#các-không-gian-nghiên-cứu-hợp-nhất) •
+[Kiến Trúc](#kiến-trúc-hệ-thống) •
+[Chạy Nhanh](#hướng-dẫn-chạy-nhanh) •
+[Cấu Hình](#cấu-hình-môi-trường) •
+[4 Cổng Kiểm Định](#4-cổng-xác-minh-chất-lượng) •
+[Tài Liệu](#tài-liệu-kỹ-thuật) •
 [Đóng Góp](CONTRIBUTING.md)
 
 </div>
@@ -43,7 +43,7 @@ Mọi luận điểm, dẫn xuất công thức toán học và bảng so sánh 
 
 ---
 
-## 🎬 Demo Sản Phẩm
+## Demo Sản Phẩm
 
 > **Chạy thử toàn bộ hệ thống cục bộ chỉ bằng 1 lệnh (không cần API key):**
 > ```bash
@@ -52,7 +52,7 @@ Mọi luận điểm, dẫn xuất công thức toán học và bảng so sánh 
 > ```
 > Mở trình duyệt tại **http://localhost:5173** và đăng nhập bằng tài khoản demo đã được seed sẵn:  
 > **Email:** `dev@verischolar.edu.vn` • **Mật khẩu:** `ScholarDev@123456`  
-> *(Tự động khởi tạo 12 bài báo kinh điển, đồ thị tri thức 4 thực thể sẵn sàng trên `/graph`, hỗ trợ biên dịch LaTeX tiếng Anh & tiếng Việt offline không cần E2B, và chạy chế độ `mock` không tốn phí API — điền khóa OpenAI/Azure vào `.env` hoặc mục BYOK trên web bất cứ lúc nào để chuyển sang suy luận thực.)*
+> *(Tự động khởi tạo 12 bài báo kinh điển, Knowledge Graph 4 thực thể sẵn sàng trên `/graph`, hỗ trợ biên dịch LaTeX tiếng Anh & tiếng Việt offline không cần E2B, và chạy chế độ `mock` không tốn phí API — điền khóa OpenAI/Azure vào `.env` hoặc mục BYOK trên web bất cứ lúc nào để chuyển sang suy luận thực.)*
 
 ### Trải Nghiệm Giao Diện Thực Tế Theo Quy Trình Nghiên Cứu
 
@@ -65,7 +65,7 @@ Mọi luận điểm, dẫn xuất công thức toán học và bảng so sánh 
 | ![Workspace Dashboard](docs/assets/dashboard.png) | ![Paper Discovery](docs/assets/paper-discovery.png) |
 | *Không gian khởi chạy tối giản với chế độ Paper Search / Research tức thì và gợi ý chủ đề nhanh.* | *Tìm kiếm song song arXiv, Semantic Scholar, CrossRef và Exa kèm bộ lọc Open Access & Peer-Reviewed.* |
 
-| Đồ Thị Tri Thức 4 Thực Thể (`/graph`) | Không Gian Ghi Chú & Học Tập (`/notes`) |
+| Knowledge Graph 4 Thực Thể (`/graph`) | Không Gian Ghi Chú & Học Tập (`/notes`) |
 | :---: | :---: |
 | ![Knowledge Graph](docs/assets/knowledge-graph.png) | ![Study Studio](docs/assets/study-notes.png) |
 | *Bản đồ tri thức 7 lĩnh vực liên kết `Paper`, `Method`, `Dataset`, `MetricResult` qua 62 cụm Louvain cùng `GraphAgent`.* | *Tổng hợp highlight xuyên bài báo, bài học 80/20, ma trận so sánh phương pháp và bộ câu hỏi phản biện.* |
@@ -73,7 +73,7 @@ Mọi luận điểm, dẫn xuất công thức toán học và bảng so sánh 
 | Thư Viện Học Thuật & Phân Cấp Thư Mục (`/library`) | Không Gian Soạn Thảo LaTeX Tự Trị (`/writing`) |
 | :---: | :---: |
 | ![My Library](docs/assets/my-library.png) | ![Writing Studio](docs/assets/writing-studio.png) |
-| *Hơn 100 bài báo arXiv phân loại theo thư mục lĩnh vực, lưu trữ CAS SHA-256 chống trùng lặp và mở nhanh sang Graph Hub.* | *Môi trường LaTeX 4 khung gồm cây tệp, trình soạn thảo CodeMirror, bản xem trước PDF biên dịch trực tiếp và `AI Academic Co-Author`.* |
+| *Hơn 100 bài báo arXiv phân loại theo thư mục lĩnh vực, lưu trữ CAS SHA-256 chống trùng lặp và mở nhanh sang Graph Hub.* | *Môi trường LaTeX 4 khung gồm cây tệp, trình soạn thảo CodeMirror, bản xem trước PDF biên dịch trực tiếp và `AI Writing Assistant`.* |
 
 | Két Khóa Cá Nhân BYOK | Giám Sát Truy Vết AI Qua Langfuse |
 | :---: | :---: |
@@ -87,7 +87,7 @@ Mọi luận điểm, dẫn xuất công thức toán học và bảng so sánh 
 | Tuyến Đường | Trợ Lý / Động Cơ | Năng Lực Cốt Lõi |
 | :--- | :--- | :--- |
 | **`/reading`** | `SocraticAssistant` | Bộ đọc PDF đa tab, giải phẫu bài báo 5 tầng (Trực giác → Toán học → Kiến trúc → Thực nghiệm → Giới hạn), Hybrid RAG + CRAG và khung chiếu tọa độ 2D `[Cite:...]`. |
-| **`/graph`** | `GraphAgent` | Đồ thị tri thức 4 thực thể (`Paper`, `Method`, `Dataset`, `MetricResult`) lưu thuần trên PostgreSQL + `pgvector`, tóm tắt cụm Louvain, Ego-Graph Spotlight và `PaperDeltaDrawer`. |
+| **`/graph`** | `GraphAgent` | Knowledge Graph 4 thực thể (`Paper`, `Method`, `Dataset`, `MetricResult`) lưu thuần trên PostgreSQL + `pgvector`, tóm tắt cụm Louvain, Ego-Graph Spotlight và `PaperDeltaDrawer`. |
 | **`/notes`** | Study & Synthesis Studio | Ghi chú nghiên cứu có cấu trúc, bài học tổng hợp tương tác và hợp nhất tri thức xuyên phiên đọc. |
 | **`/writing`** | `LatexCoauthorAgent` | Môi trường soạn thảo ReAct với `CLSILatexCompiler` (hỗ trợ `pdflatex` & `xelatex` offline) hoặc E2B MicroVM sandbox, tự động đọc log vá lỗi biên dịch, dọn BibTeX và duyệt Diff 1 chạm. |
 | **`/library` & `/search`** | Discovery & CAS Shelf | Tìm kiếm bài báo đa nguồn đồng thời (arXiv, Semantic Scholar, CrossRef, Exa), chống trùng lặp PDF theo mã băm SHA-256 và lọc ngữ cảnh theo thư mục. |
@@ -96,7 +96,7 @@ Mọi luận điểm, dẫn xuất công thức toán học và bảng so sánh 
 
 ## Kiến Trúc Hệ Thống
 
-### 1. Kiến Trúc Agentic RAG Hai Pha (Tham Khảo Từ Slide Kiến Trúc)
+### 1. Kiến Trúc Agentic RAG Hai Pha
 
 VeriScholar hợp nhất **Advanced Hybrid RAG**, **GraphRAG 4 thực thể**, **vòng lặp suy luận ReAct trên LangGraph** và **cổng kiểm định CRAG** trên cùng một kho tri thức duy nhất:
 
@@ -105,7 +105,7 @@ flowchart TB
     subgraph INDEXING ["Pha 1 — Indexing Pipeline"]
         PDF["Bài Báo PDF Khoa Học"] --> Layout["Phân Tách Bố Cục 2 Cột và Trích Xuất Tọa Độ 2D BBox"]
         Layout --> Chunks["Phân Đoạn Tri Thức Kèm Tọa Độ Chuẩn Hóa"]
-        Chunks --> Store[("Kho Tri Thức Hợp Nhất: PostgreSQL 18 + pgvector HNSW 1536d + tsvector BM25 + Đồ Thị 4 Thực Thể + Tóm Tắt Louvain")]
+        Chunks --> Store[("Kho Tri Thức Hợp Nhất: PostgreSQL 18 + pgvector HNSW 1536d + tsvector BM25 + Knowledge Graph 4 Thực Thể + Tóm Tắt Louvain")]
     end
 
     subgraph QUERY ["Pha 2 — Agentic RAG Query Pipeline"]

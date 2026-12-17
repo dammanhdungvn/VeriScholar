@@ -16,13 +16,13 @@
 [![Docker Compose](https://img.shields.io/badge/Docker-Multi--Mode-2496ED.svg?logo=docker&logoColor=white)](docker-compose.yml)
 [![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg?logo=ruff&logoColor=white)](https://github.com/astral-sh/ruff)
 
-[Product Demo](#-product-demo) •
-[Workspaces](#-unified-research-workspaces) •
-[Architecture](#-architecture) •
-[Quickstart](#-quickstart) •
-[Configuration](#-configuration) •
-[Verification Gates](#-the-4-verification-gates) •
-[Documentation](#-documentation) •
+[Product Demo](#product-demo) •
+[Workspaces](#unified-research-workspaces) •
+[Architecture](#architecture) •
+[Quickstart](#quickstart) •
+[Configuration](#configuration) •
+[Verification Gates](#the-4-verification-gates) •
+[Documentation](#documentation) •
 [Contributing](CONTRIBUTING.md)
 
 </div>
@@ -43,7 +43,7 @@ Every synthesized explanation, mathematical derivation, and empirical comparison
 
 ---
 
-## 🎬 Product Demo
+## Product Demo
 
 > **Try the full platform locally in 1 command (zero API keys required):**
 > ```bash
@@ -73,7 +73,7 @@ Every synthesized explanation, mathematical derivation, and empirical comparison
 | Academic Library & Folder Scoping (`/library`) | Agentic LaTeX Writing Studio (`/writing`) |
 | :---: | :---: |
 | ![My Library](docs/assets/my-library.png) | ![Writing Studio](docs/assets/writing-studio.png) |
-| *100+ indexed arXiv papers organized across domain folders with SHA-256 CAS deduplication and 1-click Graph Hub launch.* | *Four-pane LaTeX studio combining file tree, CodeMirror editor, live compiled PDF preview (`booktabs` & math), and `AI Academic Co-Author`.* |
+| *100+ indexed arXiv papers organized across domain folders with SHA-256 CAS deduplication and 1-click Graph Hub launch.* | *Four-pane LaTeX studio combining file tree, CodeMirror editor, live compiled PDF preview (`booktabs` & math), and `AI Writing Assistant`.* |
 
 | Bring Your Own Key (BYOK) Vault | End-to-End Langfuse AI Tracing |
 | :---: | :---: |
