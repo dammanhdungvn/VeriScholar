@@ -168,6 +168,13 @@ def test_agent_harness_integrity():
     assert "Locked Anti-Recurrence Registry" in maint_doc, (
         "agent-maintenance/SKILL.md must include Locked Anti-Recurrence Registry (/learn protocol)"
     )
+    for stale_ref in ("docs/PRD/", "docs/HANDOFF.md", "report-datn/", ".agents/hooks.json"):
+        assert stale_ref not in maint_doc, (
+            f"agent-maintenance/SKILL.md still references pruned artifact '{stale_ref}'"
+        )
+    assert "CLSILatexCompiler" in arch_content, (
+        ".agents/ARCHITECTURE_PRINCIPLES.md must reflect CLSILatexCompiler alongside E2B"
+    )
 
     # 4b. Anti-Amnesia North Star, Scoped Rules & Clean Skill Models check
     north_star = ROOT_DIR / "docs" / "PRODUCT_NORTH_STAR.md"
@@ -260,6 +267,15 @@ def test_no_broken_relative_links_in_markdown():
         if sdir.exists():
             markdown_files.extend(sdir.rglob("*.md"))
     markdown_files.extend(ROOT_DIR.glob("*.md"))
+    for extra_md in (
+        ROOT_DIR / "apps" / "api" / "AGENTS.md",
+        ROOT_DIR / "apps" / "web" / "AGENTS.md",
+        ROOT_DIR / "apps" / "api" / "README.md",
+        ROOT_DIR / "apps" / "web" / "README.md",
+        ROOT_DIR / "scripts" / "README.md",
+    ):
+        if extra_md.is_file():
+            markdown_files.append(extra_md)
 
     link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
     violations: list[str] = []

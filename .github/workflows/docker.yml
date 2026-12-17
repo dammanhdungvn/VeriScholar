@@ -88,7 +88,14 @@ jobs:
         if: steps.publish_gate.outputs.should_push != 'true'
         run: |
           FIRST_TAG=$(echo "${{ steps.meta_api.outputs.tags }}" | head -n 1)
-          docker run --rm --entrypoint "" "$FIRST_TAG" uv run --no-dev python -c "import api; print('GHCR API image verified')"
+          docker run --rm --entrypoint "" "$FIRST_TAG" sh -c '
+            set -e
+            uv run --no-dev python -c "import api; print(\"GHCR API image verified\")"
+            latexmk -v >/dev/null
+            pdflatex --version >/dev/null
+            xelatex --version >/dev/null
+            kpsewhich lmodern.sty fontspec.sty vietnam.sty
+          '
 
       - name: Extract Web Image Metadata
         id: meta_web

@@ -1,6 +1,6 @@
 # VeriScholar Backend Agent Rules (`apps/api`)
 
-> Áp dụng cho mọi tác vụ trong `apps/api/`. Đọc kèm [`PRODUCT_NORTH_STAR.md`](../../docs/PRODUCT_NORTH_STAR.md) & [`HANDOFF.md`](../../docs/HANDOFF.md).
+> Áp dụng cho mọi tác vụ trong `apps/api/`. Đọc kèm [`PRODUCT_NORTH_STAR.md`](../../docs/PRODUCT_NORTH_STAR.md) & [`ARCHITECTURE.md`](../../docs/ARCHITECTURE.md).
 
 ## Ràng buộc Bất biến Backend
 1. **4 Mô hình Chính thức Duy nhất:** Mặc định `gpt-6-luna`; chỉ hỗ trợ UI/Agent các model `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. Khi `resolve_openai_model` chuẩn hóa fallback cho biến môi trường/legacy input, tuyệt đối không quảng bá hay mặc định model cũ (`gpt-4o`, `gpt-4o-mini`).

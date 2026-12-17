@@ -22,6 +22,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
             texlive-latex-recommended \
             texlive-xetex \
             texlive-fonts-recommended \
+            texlive-lang-other \
+            lmodern \
+            fonts-liberation \
             latexmk; \
     fi \
     && rm -rf /var/lib/apt/lists/* \

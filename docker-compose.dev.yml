@@ -45,13 +45,9 @@ services:
       CHOKIDAR_USEPOLLING: "true"
     volumes:
       - ./apps/web:/app
-      - verischolar-web-node-modules:/app/node_modules
+      - /app/node_modules
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5173/ >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
-
-volumes:
-  verischolar-web-node-modules:
-    name: verischolar-web-node-modules

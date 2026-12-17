@@ -195,7 +195,7 @@ erDiagram
     graph_nodes {
         uuid id PK
         uuid document_id FK "Bài báo khai sinh thực thể"
-        varchar node_type "Loại thực thể: Paper, Method, Dataset, Metric"
+        varchar node_type "Loại thực thể: Paper, Method, Concept, Formula, Dataset, MetricResult"
         varchar canonical_name "Tên chuẩn hóa (Canonical)"
         varchar display_name "Tên hiển thị trực quan"
         text description "Định nghĩa hoặc mô tả thực thể"
@@ -270,15 +270,92 @@ erDiagram
         int compile_attempts "Số lần kích hoạt biên dịch TeXLive"
         varchar trace_id "Mã truy vết quan sát Langfuse"
     }
+
+    %% ==========================================
+    %% MODULE 6: THREADS, STUDY STUDIO, FEEDBACK & CATALOG
+    %% ==========================================
+    research_sessions ||--o{ session_threads : "branches_into"
+    users ||--o{ paper_scratchpads : "writes_scratchpad"
+    users ||--o{ lesson_folders : "organizes_lessons"
+    lesson_folders ||--o{ study_lessons : "contains"
+    study_lessons ||--o{ study_messages : "study_chat"
+    users ||--o{ graph_messages : "graph_chat"
+    users ||--o{ chat_attachments : "uploads_attachment"
+    users ||--o{ assistant_message_feedback : "rates_response"
+
+    session_threads {
+        uuid id PK
+        uuid session_id FK "Phiên đọc cha"
+        varchar title "Tiêu đề luồng hội thoại"
+        text memory_summary "Tóm tắt ngữ cảnh hội thoại dài hạn"
+    }
+
+    paper_scratchpads {
+        uuid id PK
+        uuid user_id FK "Người sở hữu"
+        uuid document_id FK "Bài báo đang đọc"
+        text content "Ghi chú nháp gắn liền bài báo"
+    }
+
+    lesson_folders {
+        uuid id PK
+        uuid user_id FK "Chủ sở hữu thư mục bài học"
+        varchar name "Tên chủ đề học tập"
+    }
+
+    study_lessons {
+        uuid id PK
+        uuid user_id FK "Tác giả bài học"
+        uuid folder_id FK "Thư mục bài học"
+        varchar title "Tiêu đề bài tổng hợp (/notes)"
+        text content "Nội dung bài học Markdown + KaTeX"
+    }
+
+    study_messages {
+        uuid id PK
+        uuid lesson_id FK "Bài học liên kết"
+        varchar role "Vai trò: user, assistant"
+        text content "Hội thoại Study Studio"
+    }
+
+    graph_messages {
+        uuid id PK
+        uuid user_id FK "Người hỏi"
+        uuid thread_id FK "Luồng hội thoại GraphAgent"
+        varchar role "Vai trò: user, assistant"
+        text content "Phản hồi GraphRAG & Spotlight"
+    }
+
+    chat_attachments {
+        uuid id PK
+        uuid user_id FK "Người tải lên"
+        varchar file_name "Tên tệp đính kèm trong hội thoại"
+        varchar mime_type "Định dạng ảnh/tài liệu"
+    }
+
+    assistant_message_feedback {
+        uuid id PK
+        uuid user_id FK "Người đánh giá"
+        varchar workspace "reading, graph, notes, writing"
+        varchar rating "up, down"
+        varchar trace_id "Liên kết Langfuse trace"
+    }
+
+    academic_catalog {
+        uuid id PK
+        varchar external_id "arXiv / DOI / Semantic Scholar ID"
+        varchar title "Tiêu đề công trình chuẩn hóa"
+        int publication_year "Năm xuất bản"
+    }
 ```
 
 ---
 
-## 2. Danh Mục 5 Phân Hệ Bảng Dữ Liệu
+## 2. Danh Mục 6 Phân Hệ Bảng Dữ Liệu
 
 1. **Phân hệ Định danh & Khóa Bảo Mật (Module 1 - Auth & BYOK):**
    - `users`: Thông tin tài khoản học giả, vai trò, viện nghiên cứu và khóa mã hóa BYOK.
-   - `user_api_keys`: Khóa API các nhà cung cấp mô hình ngôn ngữ lớn (OpenAI, Anthropic, Gemini) mã hóa an toàn.
+   - `user_api_keys`: Khóa API các nhà cung cấp mô hình ngôn ngữ lớn mã hóa an toàn.
    - `scholar_profiles`: Hồ sơ học thuật mở rộng, số ORCID, danh mục lĩnh vực quan tâm.
 
 2. **Phân hệ Lưu Trữ CAS & Thư Viện Tài Liệu (Module 2 - CAS Storage & Library):**
@@ -286,25 +363,30 @@ erDiagram
    - `folders`: Cây thư mục phân cấp tổ chức tài liệu nghiên cứu cá nhân.
    - `documents`: Hồ sơ bài báo PDF đã bóc tách siêu dữ liệu, số trang, tiến độ xử lý.
    - `document_chunks`: Các đoạn văn bản phân mảnh kèm vector nhúng 1536 chiều và tọa độ hộp bao (Bounding Boxes).
-   - `document_summaries`: Bảng tóm tắt có cấu trúc 3 phần (Bài toán, Đóng góp, Hạn chế).
+   - `document_summaries`: Bảng tóm tắt có cấu trúc (Bài toán, Đóng góp, Hạn chế).
    - `reference_items`: Danh mục tài liệu tham khảo bóc tách từ bài báo và đối soát chéo tự động.
+   - `academic_catalog`: Danh mục siêu dữ liệu học thuật chuẩn hóa phục vụ tìm kiếm và đối soát.
 
 3. **Phân hệ Phiên Nghiên Cứu & Đọc Sâu (Module 3 - Sessions & Deep Reading):**
    - `research_sessions`: Quản lý không gian làm việc đa bài báo, trạng thái cuộn và tab hiển thị.
    - `session_documents`: Bảng liên kết nhiều-nhiều (N-N) giữa phiên nghiên cứu và bài báo.
+   - `session_threads`: Quản lý nhiều luồng hội thoại độc lập và bộ nhớ tóm tắt (`memory_summary`) trong mỗi phiên.
    - `session_turns`: Lịch sử hỏi đáp học thuật qua Hybrid RAG kèm trích dẫn chứng minh.
-   - `research_notes`: Ghi chú học thuật có neo giữ tọa độ trên trang PDF (Anchor Memory).
+   - `research_notes` & `paper_scratchpads`: Ghi chú học thuật gắn tọa độ trên trang PDF và bảng nháp theo từng bài báo.
+   - `chat_attachments` & `assistant_message_feedback`: Tệp đính kèm thị giác (Region Snipping) và phản hồi chất lượng câu trả lời gắn `trace_id`.
 
-4. **Phân hệ Đồ Thị Tri Thức & Wiki Học Thuật (Module 4 - GraphRAG & LLM Wiki):**
-   - `graph_nodes`: 4 loại thực thể tri thức cốt lõi (*Bài báo, Phương pháp, Tập dữ liệu, Chỉ số*).
-   - `graph_edges`: 4 loại quan hệ học thuật (*PROPOSES, EVALUATED_ON, ACHIEVES, CITES*).
-   - `folder_community_summaries`: Tóm tắt vĩ mô các cụm phát hiện Leiden phục vụ truy vấn GraphRAG toàn cục.
-   - `wiki_pages`: Trang Wiki tri thức học thuật tổng hợp kèm siêu dữ liệu YAML Frontmatter và liên kết `[[wikilinks]]`.
+4. **Phân hệ Đồ Thị Tri Thức & Study Studio (Module 4 - GraphRAG & Notes):**
+   - `graph_nodes`: 6 loại thực thể tri thức (`Paper`, `Method`, `Concept`, `Formula`, `Dataset`, `MetricResult`).
+   - `graph_edges`: Quan hệ liên kết học thuật có bằng chứng trích dẫn (`PROPOSES`, `EVALUATED_ON`, `ACHIEVES`, `CITES`, ...).
+   - `graph_messages`: Lịch sử hội thoại chuyên biệt với `GraphAgent` tại `/graph`.
+   - `folder_community_summaries`: Tóm tắt cụm cộng đồng phục vụ truy vấn GraphRAG toàn cục.
+   - `wiki_pages`: Trang Wiki tri thức học thuật tổng hợp kèm YAML Frontmatter và `[[wikilinks]]`.
+   - `lesson_folders`, `study_lessons`, `study_messages`: Không gian ghi chú tổng hợp và bài học tương tác tại `/notes`.
 
 5. **Phân hệ Biên Soạn Bài Báo Tự Động (Module 5 - Agentic LaTeX Writing):**
-   - `drafts`: Bản thảo bài báo khoa học định dạng LaTeX chuẩn hội nghị IEEE/ACM.
+   - `drafts`: Bản thảo bài báo khoa học định dạng LaTeX chuẩn hội nghị IEEE/ACM kèm OCC versioning.
    - `draft_assets`: Các hình ảnh, đồ thị minh họa chèn vào bản thảo khoa học.
-   - `draft_messages`: Nhật ký hội thoại giữa tác giả và Agent đồng tác giả AI.
+   - `draft_messages`: Nhật ký hội thoại giữa tác giả và `LatexCoauthorAgent`.
 
 ---
 
@@ -312,4 +394,4 @@ erDiagram
 
 - **Xem trực tiếp trên GitHub/GitLab:** GitHub và GitLab hỗ trợ hiển thị trực quan biểu đồ Mermaid trong khối ` ```mermaid ` mà không cần cài thêm plugin.
 - **Xem trong VS Code / Cursor:** Cài extension **Markdown Preview Mermaid Support** để xem biểu đồ render tương tác ngay trong bản preview Markdown (`Ctrl + Shift + V`).
-- **Xuất ảnh chất lượng cao:** Sao chép khối mã `mermaid` trên và dán vào [Mermaid Live Editor](https://mermaid.live) để chỉnh sửa màu sắc hoặc xuất ảnh vector **SVG / PNG** độ phân giải cao cho báo cáo đồ án.
+- **Xuất ảnh chất lượng cao:** Sao chép khối mã `mermaid` trên và dán vào [Mermaid Live Editor](https://mermaid.live) để chỉnh sửa màu sắc hoặc xuất ảnh vector **SVG / PNG** độ phân giải cao cho tài liệu kỹ thuật.

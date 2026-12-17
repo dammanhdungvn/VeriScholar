@@ -47,8 +47,7 @@ fi
 
 if [ "${AUTO_SEED_DEV_DATA:-false}" = "true" ]; then
     echo "[verischolar-api] Seeding landmark papers & Knowledge Graph if database is empty..."
-    uv run --no-dev python scripts/dev/seed.py --if-empty --with-landmark || \
-        echo "[verischolar-api] Warning: auto-seed skipped or encountered a non-fatal error."
+    uv run --no-dev python scripts/dev/seed.py --if-empty --with-landmark
 fi
 
 echo "[verischolar-api] Starting server: $*"

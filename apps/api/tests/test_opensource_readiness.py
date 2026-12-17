@@ -3,6 +3,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 
 
@@ -207,6 +209,9 @@ def test_docker_multimode_compose_and_dockerfile_configuration():
     df_api = (ROOT_DIR / "deploy" / "Dockerfile.api").read_text(encoding="utf-8")
     assert "ARG INSTALL_TEXLIVE=false" in df_api
     assert "texlive-xetex" in df_api
+    assert "lmodern" in df_api
+    assert "texlive-lang-other" in df_api
+    assert "fonts-liberation" in df_api or "fonts-dejavu-core" in df_api
     assert "HEALTHCHECK" in df_api
     assert "USER appuser" in df_api
     assert 'ENTRYPOINT ["/app/deploy/entrypoint.sh"]' in df_api
@@ -234,10 +239,18 @@ def test_docker_multimode_compose_and_dockerfile_configuration():
     ):
         assert (ROOT_DIR / rel).is_file(), f"Missing multi-mode Docker file: {rel}"
 
+    dev_compose = (ROOT_DIR / "docker-compose.dev.yml").read_text(encoding="utf-8")
+    assert "- /app/node_modules" in dev_compose
+    assert "verischolar-web-node-modules" not in dev_compose
+
     docker_wf = (ROOT_DIR / ".github" / "workflows" / "docker.yml").read_text(encoding="utf-8")
     assert "ghcr.io" in docker_wf
     assert "INSTALL_TEXLIVE=true" in docker_wf
     assert "packages: write" in docker_wf
+    assert "xelatex --version" in docker_wf
+    assert "pdflatex --version" in docker_wf
+    assert "latexmk -v" in docker_wf
+    assert "kpsewhich lmodern.sty fontspec.sty vietnam.sty" in docker_wf
 
     vite_cfg = (ROOT_DIR / "apps" / "web" / "vite.config.ts").read_text(encoding="utf-8")
     assert "VITE_API_PROXY_TARGET" in vite_cfg
@@ -261,3 +274,95 @@ def test_docker_multimode_compose_and_dockerfile_configuration():
         for cmd in compose_checks:
             res = subprocess.run(cmd, cwd=ROOT_DIR, capture_output=True, text=True)
             assert res.returncode == 0, f"{' '.join(cmd)} failed: {res.stderr}"
+
+
+def test_database_erd_covers_live_tables_and_has_no_thesis_copy():
+    erd_text = (ROOT_DIR / "docs" / "DATABASE_ERD.md").read_text(encoding="utf-8")
+    assert "báo cáo đồ án" not in erd_text.lower()
+    for table_name in (
+        "session_threads",
+        "paper_scratchpads",
+        "lesson_folders",
+        "study_lessons",
+        "study_messages",
+        "graph_messages",
+        "chat_attachments",
+        "assistant_message_feedback",
+        "academic_catalog",
+    ):
+        assert table_name in erd_text, f"docs/DATABASE_ERD.md missing live table '{table_name}'"
+
+
+@pytest.mark.asyncio
+async def test_seed_database_inserts_chunks_with_user_id_and_populates_graph(
+    db_session,
+    monkeypatch,
+    tmp_path,
+):
+    """Reproduces fresh-DB seeding via scripts/dev/seed.py against PostgreSQL constraints."""
+    import importlib.util
+    from contextlib import asynccontextmanager
+
+    from api.core.config import settings
+    from api.db.models.chunk import DocumentChunkModel
+    from api.db.models.graph import GraphNodeModel
+    from api.db.models.user import UserModel
+    from sqlalchemy import delete, func, select
+
+    seed_path = ROOT_DIR / "scripts" / "dev" / "seed.py"
+    spec = importlib.util.spec_from_file_location("verischolar_dev_seed", seed_path)
+    assert spec and spec.loader
+    seed_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(seed_mod)
+
+    # Clear dev user inside this rolled-back transaction so we exercise full fresh-user insertion
+    existing = (
+        await db_session.execute(
+            select(UserModel).where(UserModel.email == "dev@verischolar.edu.vn")
+        )
+    ).scalar_one_or_none()
+    if existing:
+        await db_session.execute(delete(UserModel).where(UserModel.id == existing.id))
+        await db_session.flush()
+
+    class _NoCommitSessionProxy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        async def commit(self):
+            await self._inner.flush()
+
+    @asynccontextmanager
+    async def _fake_session_factory():
+        yield _NoCommitSessionProxy(db_session)
+
+    monkeypatch.setattr(seed_mod, "AsyncSessionLocal", _fake_session_factory)
+    monkeypatch.setattr(settings, "STORAGE_DIR", tmp_path / "cas")
+
+    await seed_mod.seed_database(if_empty=False, with_synthetic_fixtures=True)
+
+    dev_user = (
+        await db_session.execute(
+            select(UserModel).where(UserModel.email == "dev@verischolar.edu.vn")
+        )
+    ).scalar_one_or_none()
+    assert dev_user is not None, "seed_database failed to create dev@verischolar.edu.vn"
+
+    chunk_count = (
+        await db_session.execute(
+            select(func.count(DocumentChunkModel.id)).where(
+                DocumentChunkModel.user_id == dev_user.id
+            )
+        )
+    ).scalar_one()
+    assert chunk_count >= 5, f"Expected >=5 chunks with user_id populated, got {chunk_count}"
+
+    node_count = (
+        await db_session.execute(
+            select(func.count(GraphNodeModel.id)).where(GraphNodeModel.user_id == dev_user.id)
+        )
+    ).scalar_one()
+    assert node_count > 0, "Expected Knowledge Graph nodes seeded with --with-landmark"

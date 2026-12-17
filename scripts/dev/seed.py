@@ -245,6 +245,7 @@ async def seed_database(
                         for idx, (text_content, page_num, bbox) in enumerate(sample_chunks):
                             chunk = DocumentChunkModel(
                                 id=uuid4(),
+                                user_id=dev_user.id,
                                 document_id=doc.id,
                                 chunk_index=idx,
                                 page_number=page_num,
@@ -318,7 +319,7 @@ async def seed_database(
 
             await session.commit()
             print("Deterministic seeding completed successfully in database.")
-    except Exception as exc:
+    except (OSError, ConnectionError, TimeoutError) as exc:
         print(
             f"Database unavailable or offline ({exc}). Physical CAS blobs are prepared for offline testing."
         )
