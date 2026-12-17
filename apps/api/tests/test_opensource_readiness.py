@@ -24,6 +24,7 @@ def test_oss_community_governance_files_and_metadata_exist():
         "docs/assets/paper-discovery.png",
         "docs/assets/deep-reading.png",
         "docs/assets/knowledge-graph.png",
+        "docs/assets/study-notes.png",
         "docs/assets/my-library.png",
         "docs/assets/writing-studio.png",
         "docs/assets/byok-settings.png",

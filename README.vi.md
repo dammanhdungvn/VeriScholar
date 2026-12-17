@@ -56,20 +56,24 @@ Mọi luận điểm, dẫn xuất công thức toán học và bảng so sánh 
 
 ### Trải Nghiệm Giao Diện Thực Tế Theo Quy Trình Nghiên Cứu
 
-| Bảng Điều Khiển Nghiên Cứu (Dashboard) | Khám Phá Bài Báo Đa Nguồn (Paper Discovery) |
+#### Đọc Sâu & Kiểm Chứng Tọa Độ 2D BBox (`/reading`)
+![Đọc Sâu kèm Kiểm Chứng Tọa Độ 2D BBox](docs/assets/deep-reading.png)
+*Trình đọc PDF 2 khung kèm vùng đánh dấu tọa độ 2D trực tiếp trên trang gốc, trợ lý Socratic giải phẫu 5 tầng, pill trích dẫn tương tác, gợi ý câu hỏi nối tiếp và bộ chọn mô hình `GPT-6 Luna`.*
+
+| Bảng Điều Khiển Nghiên Cứu (Dashboard) | Khám Phá Bài Báo Đa Nguồn (`/search`) |
 | :---: | :---: |
 | ![Workspace Dashboard](docs/assets/dashboard.png) | ![Paper Discovery](docs/assets/paper-discovery.png) |
-| *Tổng quan không gian làm việc, lịch sử phiên nghiên cứu và truy cập nhanh từng phân hệ.* | *Tìm kiếm song song arXiv, Semantic Scholar, CrossRef và Exa, lọc bản bình duyệt và nạp PDF 1 chạm.* |
+| *Không gian khởi chạy tối giản với chế độ Paper Search / Research tức thì và gợi ý chủ đề nhanh.* | *Tìm kiếm song song arXiv, Semantic Scholar, CrossRef và Exa kèm bộ lọc Open Access & Peer-Reviewed.* |
 
-| Đọc Sâu & Kiểm Chứng Tọa Độ 2D BBox (`/reading`) | Đồ Thị Tri Thức 4 Thực Thể (`/graph`) |
+| Đồ Thị Tri Thức 4 Thực Thể (`/graph`) | Không Gian Ghi Chú & Học Tập (`/notes`) |
 | :---: | :---: |
-| ![Deep Reading](docs/assets/deep-reading.png) | ![Knowledge Graph](docs/assets/knowledge-graph.png) |
-| *Trình đọc PDF 2 khung kèm viền trích dẫn `[Cite:...]` trực tiếp trên trang gốc, giải phẫu Socratic 5 tầng và Reasoning Trace thời gian thực.* | *Đồ thị Cytoscape liên kết 4 thực thể `Paper`, `Method`, `Dataset`, `MetricResult` kèm Ego-Graph Spotlight và ngăn so sánh nhanh `PaperDeltaDrawer`.* |
+| ![Knowledge Graph](docs/assets/knowledge-graph.png) | ![Study Studio](docs/assets/study-notes.png) |
+| *Bản đồ tri thức 7 lĩnh vực liên kết `Paper`, `Method`, `Dataset`, `MetricResult` qua 62 cụm Louvain cùng `GraphAgent`.* | *Tổng hợp highlight xuyên bài báo, bài học 80/20, ma trận so sánh phương pháp và bộ câu hỏi phản biện.* |
 
 | Thư Viện Học Thuật & Phân Cấp Thư Mục (`/library`) | Không Gian Soạn Thảo LaTeX Tự Trị (`/writing`) |
 | :---: | :---: |
 | ![My Library](docs/assets/my-library.png) | ![Writing Studio](docs/assets/writing-studio.png) |
-| *Quản lý thư mục theo chủ đề, lưu trữ nhị phân chống trùng lặp CAS SHA-256 và mở nhanh sang Reader / Knowledge Graph.* | *Trình soạn thảo LaTeX 2 khung cùng `LatexCoauthorAgent`, vòng lặp tự sửa lỗi biên dịch PDF, chuẩn hóa BibTeX và duyệt Diff trực quan.* |
+| *Hơn 100 bài báo arXiv phân loại theo thư mục lĩnh vực, lưu trữ CAS SHA-256 chống trùng lặp và mở nhanh sang Graph Hub.* | *Môi trường LaTeX 4 khung gồm cây tệp, trình soạn thảo CodeMirror, bản xem trước PDF biên dịch trực tiếp và `AI Academic Co-Author`.* |
 
 | Két Khóa Cá Nhân BYOK | Giám Sát Truy Vết AI Qua Langfuse |
 | :---: | :---: |

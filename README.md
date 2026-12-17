@@ -56,20 +56,24 @@ Every synthesized explanation, mathematical derivation, and empirical comparison
 
 ### Interactive Workspace Walkthrough
 
-| Workspace Dashboard | Academic Paper Discovery |
+#### Deep Reading & 2D Bounding-Box Grounding (`/reading`)
+![Deep Reading with 2D Bounding-Box Grounding](docs/assets/deep-reading.png)
+*Dual-pane PDF canvas with interactive 2D bounding-box highlight overlays directly on the source page, Socratic 5-layer pedagogical dissection, citation pills, follow-up questions, and `GPT-6 Luna` selector.*
+
+| Workspace Dashboard | Academic Paper Discovery (`/search`) |
 | :---: | :---: |
 | ![Workspace Dashboard](docs/assets/dashboard.png) | ![Paper Discovery](docs/assets/paper-discovery.png) |
-| *Unified researcher dashboard with session history, quick launchers, and workspace navigation.* | *Multi-source discovery across arXiv, Semantic Scholar, CrossRef, and Exa with 1-click PDF ingestion.* |
+| *Clean researcher command center with instant Paper Search / Research toggle and topic quick starters.* | *Concurrent multi-source discovery across arXiv, Semantic Scholar, CrossRef, and Exa with Open Access & Peer-Reviewed filters.* |
 
-| Deep Reading & 2D Bounding-Box Grounding (`/reading`) | 4-Entity Knowledge Graph Explorer (`/graph`) |
+| 4-Entity Knowledge Graph Explorer (`/graph`) | Dual-Layer Research Study Studio (`/notes`) |
 | :---: | :---: |
-| ![Deep Reading](docs/assets/deep-reading.png) | ![Knowledge Graph](docs/assets/knowledge-graph.png) |
-| *Dual-pane PDF canvas with interactive `[Cite:...]` 2D bounding-box overlays, Socratic 5-layer dissection, and real-time reasoning traces.* | *Force-directed Cytoscape canvas linking `Paper`, `Method`, `Dataset`, and `MetricResult` entities with Ego-Graph Spotlight and `PaperDeltaDrawer`.* |
+| ![Knowledge Graph](docs/assets/knowledge-graph.png) | ![Study Studio](docs/assets/study-notes.png) |
+| *Color-coded 7-domain galaxy linking `Paper`, `Method`, `Dataset`, and `MetricResult` entities across 62 Louvain communities with `GraphAgent`.* | *Cross-paper highlights, structured study lessons, 80/20 takeaways, method comparison matrices, and oral-defense quizzes.* |
 
 | Academic Library & Folder Scoping (`/library`) | Agentic LaTeX Writing Studio (`/writing`) |
 | :---: | :---: |
 | ![My Library](docs/assets/my-library.png) | ![Writing Studio](docs/assets/writing-studio.png) |
-| *Hierarchical research folders, CAS SHA-256 deduplicated PDF storage, and 1-click launch into Reading or Graph.* | *Dual-pane LaTeX editor with `LatexCoauthorAgent`, iterative self-healing PDF compilation, BibTeX hygiene, and visual diff review.* |
+| *100+ indexed arXiv papers organized across domain folders with SHA-256 CAS deduplication and 1-click Graph Hub launch.* | *Four-pane LaTeX studio combining file tree, CodeMirror editor, live compiled PDF preview (`booktabs` & math), and `AI Academic Co-Author`.* |
 
 | Bring Your Own Key (BYOK) Vault | End-to-End Langfuse AI Tracing |
 | :---: | :---: |
