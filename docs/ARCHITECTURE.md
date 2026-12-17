@@ -133,4 +133,3 @@ uv run pytest apps/api/tests/test_architecture_boundary.py -v
 - [Code of Conduct](../CODE_OF_CONDUCT.md)
 - [Security Policy](../SECURITY.md)
 - [Product North Star](PRODUCT_NORTH_STAR.md)
-- [Session State Handoff](HANDOFF.md)

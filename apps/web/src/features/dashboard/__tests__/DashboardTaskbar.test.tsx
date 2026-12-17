@@ -13,7 +13,7 @@ describe("DashboardTaskbar Component", () => {
     useAuthStore.setState({
       user: {
         id: "usr-123",
-        email: "dungdam.gg15@gmail.com",
+        email: "dev@verischolar.edu.vn",
         full_name: "Đàm Mạnh Dũng",
         role: "researcher",
         is_verified: true,
@@ -34,7 +34,7 @@ describe("DashboardTaskbar Component", () => {
     expect(avatarBtn).toHaveTextContent("Đàm Mạnh Dũng");
 
     // Email MUST NOT be displayed inside avatar trigger button (Rule Item 2)
-    expect(avatarBtn).not.toHaveTextContent("dungdam.gg15@gmail.com");
+    expect(avatarBtn).not.toHaveTextContent("dev@verischolar.edu.vn");
   });
 
   it("toggles floating avatar popover when clicking avatar button", () => {

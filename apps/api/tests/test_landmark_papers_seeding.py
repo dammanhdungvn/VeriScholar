@@ -79,15 +79,15 @@ def db(db_session: AsyncSession) -> AsyncSession:
 
 @pytest.mark.asyncio
 async def test_large_library_seeding_count_and_folder_distribution(db: AsyncSession) -> None:
-    # 1. Fetch target user dungdam.gg15@gmail.com
-    user_stmt = select(UserModel).where(UserModel.email == "dungdam.gg15@gmail.com")
+    # 1. Fetch target user dev@verischolar.edu.vn
+    user_stmt = select(UserModel).where(UserModel.email == "dev@verischolar.edu.vn")
     user = (await db.execute(user_stmt)).scalar_one_or_none()
     if not user:
         from uuid import UUID
 
         user = UserModel(
             id=UUID("86e50ea5-fb9b-4aff-a1ae-319857e6c8a4"),
-            email="dungdam.gg15@gmail.com",
+            email="dev@verischolar.edu.vn",
             full_name="TS. Đàm Mạnh Dũng",
             hashed_password=AuthService.hash_password("ScholarDev@123456"),
             is_active=True,
@@ -97,7 +97,7 @@ async def test_large_library_seeding_count_and_folder_distribution(db: AsyncSess
         db.add(user)
         await db.flush()
 
-    assert user is not None, "Target user dungdam.gg15@gmail.com must exist in database"
+    assert user is not None, "Target user dev@verischolar.edu.vn must exist in database"
 
     # 2. Query persistent completed documents for user
     docs_stmt = select(DocumentModel).where(

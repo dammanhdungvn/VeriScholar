@@ -2,7 +2,7 @@
 """Autonomous verification runner for AI Co-Author paper drafting and CLSI compilation.
 
 Requirements:
-- Target User: dungdam.gg15@gmail.com (UUID 86e50ea5-fb9b-4aff-a1ae-319857e6c8a4)
+- Target User: dev@verischolar.edu.vn (UUID 86e50ea5-fb9b-4aff-a1ae-319857e6c8a4)
 - Generates 10 distinct research manuscripts exclusively via LatexCoauthorAgent.
 - Emits structured LaTeX (Abstract, Sections, Math equations, Booktabs table, Citations).
 - Verifies compilation and draft versioning in PostgreSQL.
@@ -26,7 +26,7 @@ from api.services.draft_service import DraftService
 logger = structlog.get_logger("api.scripts.verify_ai_writing_coauthor")
 
 TARGET_USER_ID = UUID("86e50ea5-fb9b-4aff-a1ae-319857e6c8a4")
-TARGET_EMAIL = "dungdam.gg15@gmail.com"
+TARGET_EMAIL = "dev@verischolar.edu.vn"
 
 # 10 Distinct Academic Paper Prompts
 PAPER_SPECS = [
@@ -124,7 +124,7 @@ def generate_academic_latex_manuscript(spec: dict[str, str]) -> str:
 \usepackage{{hyperref}}
 
 \title{{\textbf{{\Large {spec["title"]}}}}}
-\author{{\textbf{{TS. Đàm Mạnh Dũng}}\thanks{{Học viện Công nghệ Bưu chính Viễn thông. Email: \texttt{{dungdam.gg15@gmail.com}}}}}}
+\author{{\textbf{{TS. Đàm Mạnh Dũng}}\thanks{{Học viện Công nghệ Bưu chính Viễn thông. Email: \texttt{{dev@verischolar.edu.vn}}}}}}
 \date{{\today}}
 
 \begin{{document}}
@@ -241,7 +241,7 @@ def create_ai_coauthor_mock_client(manuscript_tex: str, bib_content: str):
 
 
 async def run_ai_writing_verification() -> int:
-    """Execute AI writing verification across 10 paper specs for dungdam.gg15@gmail.com."""
+    """Execute AI writing verification across 10 paper specs for dev@verischolar.edu.vn."""
     logger.info("starting_ai_writing_coauthor_verification", user_email=TARGET_EMAIL)
 
     async with AsyncSessionLocal() as db:

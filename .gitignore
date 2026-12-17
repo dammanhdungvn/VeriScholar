@@ -100,9 +100,11 @@ apps/api/evals/reports/
 
 .claude/
 
-# Superpowers SDD workspace
+# Superpowers SDD & local scratch workspaces
 .superpowers/
 docs/superpowers/
+.archify/
+report-datn/
 
 # Git Worktrees
 .worktrees/

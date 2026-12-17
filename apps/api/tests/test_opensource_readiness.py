@@ -55,8 +55,6 @@ def test_oss_hygiene_no_personal_defaults_in_configs_or_templates():
         "apps/api/src/api/templates/email_templates.py",
         "scripts/dev/seed_landmark_papers.py",
         "apps/api/src/api/scripts/seed_large_library.py",
-        "scripts/deploy_to_vps.sh",
-        "scripts/sync_db_to_vps.py",
         "deploy/nginx/production-host.conf",
         "apps/web/src/features/auth/components/SocialConnectModal.tsx",
     ]
@@ -69,6 +67,54 @@ def test_oss_hygiene_no_personal_defaults_in_configs_or_templates():
     cd_yml = (ROOT_DIR / ".github" / "workflows" / "cd.yml").read_text(encoding="utf-8")
     assert "github.repository ==" in cd_yml
     assert "verischolar.duckdns.org" not in cd_yml
+
+
+def test_oss_hygiene_no_personal_markers_repo_wide():
+    """Ensures zero personal emails/domains/IPs and zero thesis/VPS artifacts are tracked on main."""
+    banned_prefixes = (
+        "report-datn/",
+        "slides-datn/",
+        "docs/PRD/",
+        "docs/specs/",
+        "docs/HANDOFF.md",
+        "docs/THESIS_DEFENSE_GUIDE.md",
+        "docs/THESIS_OUTLINE_MAPPING.md",
+        "scripts/deploy_to_vps.sh",
+        "scripts/sync_db_to_vps.py",
+    )
+    tracked = subprocess.run(
+        ["git", "ls-files"],
+        cwd=ROOT_DIR,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+
+    leftover = [
+        rel
+        for rel in tracked
+        if any(rel == prefix or rel.startswith(prefix) for prefix in banned_prefixes)
+    ]
+    assert not leftover, f"Non-product thesis/VPS artifacts still tracked on main: {leftover[:10]}"
+
+    banned_markers = ("dungdam.gg15@gmail.com", "verischolar.duckdns.org", "48.193.46.15")
+    violations: list[str] = []
+    self_rel = "apps/api/tests/test_opensource_readiness.py"
+    for rel in tracked:
+        if rel == self_rel:
+            continue
+        file_path = ROOT_DIR / rel
+        if not file_path.is_file():
+            continue
+        try:
+            content = file_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        for marker in banned_markers:
+            if marker in content:
+                violations.append(f"{rel}: contains personal marker '{marker}'")
+
+    assert not violations, "Personal markers detected in tracked files:\n" + "\n".join(violations)
 
 
 def test_settings_honors_cas_storage_root_env(monkeypatch, tmp_path):

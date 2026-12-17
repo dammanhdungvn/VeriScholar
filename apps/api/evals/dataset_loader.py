@@ -311,7 +311,7 @@ def render_qc_catalog_markdown(pack: GoldenSuitePack) -> str:
         "",
         "> Auto-generated from `apps/api/evals/datasets/*.json` via `export_qc_catalog(...)`.",
         "> Every testcase is grounded in the 100 real arXiv PDFs and seeded artifacts in "
-        "`dungdam.gg15@gmail.com`.",
+        "`dev@verischolar.edu.vn`.",
         "",
         "## Summary Overview",
         "",

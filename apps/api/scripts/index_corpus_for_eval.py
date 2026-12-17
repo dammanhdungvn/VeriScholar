@@ -3,7 +3,7 @@
 
 Usage:
     uv run python apps/api/scripts/index_corpus_for_eval.py \
-        --email dungdam.gg15@gmail.com --seed-artifacts
+        --email dev@verischolar.edu.vn --seed-artifacts
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ from scripts.backfill_chunk_embeddings import backfill_chunk_embeddings  # noqa:
 
 logger = structlog.get_logger("scripts.index_corpus_for_eval")
 
-DEFAULT_USER_EMAIL = "dungdam.gg15@gmail.com"
+DEFAULT_USER_EMAIL = "dev@verischolar.edu.vn"
 _CANONICAL_FOLDER_NAMES = [entry["name"] for entry in CANONICAL_DOMAIN_FOLDERS]
 
 

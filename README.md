@@ -242,20 +242,10 @@ npm --prefix apps/web run build
 
 The authoritative specifications and living engineering guides are maintained across:
 - **[Contributor Architecture Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md):** Clean Hexagonal design, monorepo directory layout, data flows, and mechanical boundary invariants.
+- **[Database ERD (`docs/DATABASE_ERD.md`)](docs/DATABASE_ERD.md):** PostgreSQL 18 + `pgvector` schema and entity relationships.
 - **[Product North Star (`docs/PRODUCT_NORTH_STAR.md`)](docs/PRODUCT_NORTH_STAR.md):** Core product mission, 4 canonical models, 3 AI assistants, and non-negotiable UX laws.
-- **[Session State Handoff (`docs/HANDOFF.md`)](docs/HANDOFF.md):** Living session state, recent refactoring milestones, and protected system invariants.
 - **[Universal Agent Constitution (`.agents/AGENTS.md`)](.agents/AGENTS.md):** Behavioral protocol, Hexagonal isolation rules, and mandatory verification gates.
-- **[Specifications Portal (`docs/README.md`)](docs/README.md):** Master index of Business Analysis PRDs (`00..08`) and Technical Architecture Specs (`00..09`).
-  - [PRD 00: Overview & Scope Cleanup](docs/PRD/00-overview-and-cleanup.md)
-  - [PRD 01: Authentication, Profile & BYOK](docs/PRD/01-auth-and-user.md)
-  - [PRD 02: Discovery & Documents CRUD](docs/PRD/02-discovery-and-documents-crud.md)
-  - [PRD 03: Sessions & Deep Reading CRUD](docs/PRD/03-sessions-and-deep-reading-crud.md)
-  - [PRD 04: Context Table & Roadmap](docs/PRD/04-context-table-and-roadmap.md)
-  - [PRD 05: Favorite Library & 4-Entity GraphRAG](docs/PRD/05-favorite-library-and-graphrag.md)
-  - [PRD 06: Agentic Overleaf Writing Workspace](docs/PRD/06-agentic-overleaf-writing.md)
-  - [PRD 07: Monitoring, Observability & Langfuse](docs/PRD/07-monitoring-and-langfuse.md)
-  - [PRD 08: Azure Ubuntu Deployment & System Evaluation](docs/PRD/08-deployment-and-system-evaluation.md)
-  - [Technical Spec 09: Deployment, CI/CD & Evaluation Spec](docs/specs/09-deployment-cicd-and-evaluation-spec.md)
+- **[Documentation Portal (`docs/README.md`)](docs/README.md):** Master index of living documentation.
 
 ---
 

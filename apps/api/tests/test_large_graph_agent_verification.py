@@ -65,13 +65,13 @@ async def test_library_graph_scaling_on_seeded_100_papers(
     user = await db_session.get(UserModel, user_id)
     if not user:
         # Fallback to querying by email
-        stmt = select(UserModel).where(UserModel.email == "dungdam.gg15@gmail.com")
+        stmt = select(UserModel).where(UserModel.email == "dev@verischolar.edu.vn")
         user = (await db_session.execute(stmt)).scalar_one_or_none()
 
     if not user:
         user = UserModel(
             id=user_id,
-            email="dungdam.gg15@gmail.com",
+            email="dev@verischolar.edu.vn",
             full_name="TS. Đàm Mạnh Dũng",
             hashed_password=AuthService.hash_password("ScholarDev@123456"),
             is_active=True,
@@ -81,7 +81,7 @@ async def test_library_graph_scaling_on_seeded_100_papers(
         db_session.add(user)
         await db_session.flush()
 
-    assert user is not None, "Target user dungdam.gg15@gmail.com must exist in database"
+    assert user is not None, "Target user dev@verischolar.edu.vn must exist in database"
 
     # Self-heal 100-paper graph if running against clean isolated database
     from api.db.models.graph import GraphNodeModel
