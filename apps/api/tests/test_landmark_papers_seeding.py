@@ -83,12 +83,12 @@ async def test_large_library_seeding_count_and_folder_distribution(db: AsyncSess
     user_stmt = select(UserModel).where(UserModel.email == "dev@verischolar.edu.vn")
     user = (await db.execute(user_stmt)).scalar_one_or_none()
     if not user:
-        from uuid import UUID
+        from uuid import uuid4
 
         user = UserModel(
-            id=UUID("86e50ea5-fb9b-4aff-a1ae-319857e6c8a4"),
+            id=uuid4(),
             email="dev@verischolar.edu.vn",
-            full_name="TS. Đàm Mạnh Dũng",
+            full_name="VeriScholar Developer",
             hashed_password=AuthService.hash_password("ScholarDev@123456"),
             is_active=True,
             is_verified=True,
