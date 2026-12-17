@@ -3,7 +3,7 @@
 
 Usage:
     uv run python apps/api/scripts/run_4ai_live_eval.py \
-        --email dungdam.gg15@gmail.com \
+        --email dev@verischolar.edu.vn \
         --suite all \
         --save-review-artifacts \
         --verify-langfuse
@@ -88,7 +88,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 logger = structlog.get_logger("scripts.run_4ai_live_eval")
 
-DEFAULT_USER_EMAIL = "dungdam.gg15@gmail.com"
+DEFAULT_USER_EMAIL = "dev@verischolar.edu.vn"
 REPORTS_DIR = APPS_API_DIR / "evals" / "reports"
 
 CANONICAL_QC_STAGES: tuple[str, ...] = (

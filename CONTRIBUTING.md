@@ -2,165 +2,113 @@
 
 Thank you for your interest in contributing to **VeriScholar**! We are building an open-source, verifiable, citation-grounded research and writing platform for researchers, scientists, and students worldwide.
 
-This guide outlines our development workflow, environment setup, coding conventions, and pull request review process.
+This guide outlines our development workflows (Docker and Native), coding conventions, and pull request review process.
 
 ---
 
 ## Code of Conduct
 
-Everyone contributing to VeriScholar is expected to adhere to our [Code of Conduct](CODE_OF_CONDUCT.md). Please report any unacceptable behavior privately via GitHub Security Advisories or maintainer channels.
+Everyone contributing to VeriScholar is expected to adhere to our [Code of Conduct](CODE_OF_CONDUCT.md). Please report security vulnerabilities privately via [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Prerequisites
 
-Before setting up VeriScholar locally, ensure you have the following installed on your machine:
-
-- **Python 3.12+**
-- **[uv](https://docs.astral.sh/uv/)** (recommended Python package and project manager)
-- **Node.js 22+** & **npm** (or **[pnpm](https://pnpm.io/)**)
-- **Docker & Docker Compose** (for PostgreSQL 18 with `pgvector` and Redis 7)
-- *(Optional)* **TeXLive** (required only if you plan to compile LaTeX documents locally without containerization: `pdflatex`, `latexmk`, `booktabs`)
+- **Docker-Only Contributors (No Host Python/Node Required):**
+  - **Docker & Docker Compose v2+**
+- **Native Local Contributors:**
+  - **Python 3.12+** & **[uv](https://docs.astral.sh/uv/)**
+  - **Node.js 22+** & **[pnpm 9+](https://pnpm.io/)**
+  - **Docker & Docker Compose** (for PostgreSQL 18 with `pgvector` and Redis 7)
+  - *(Optional)* **TeXLive + XeTeX** (`pdflatex`, `xelatex`, `latexmk`) if compiling LaTeX locally without Docker or E2B
 
 ---
 
 ## Getting Started
 
-You can run VeriScholar using either the **Native Development Setup** or the **All-In-One Docker Compose (`--profile full`)**.
+### Option A: Docker Hot-Reload Development (Zero Host Toolchain)
 
-### Option A: Native Development Setup (Recommended)
+Mount local backend (`apps/api/src`, `packages/core/src`) and frontend (`apps/web`) source code with live `uvicorn --reload` and Vite HMR:
 
-1. **Clone the Repository**:
+```bash
+git clone https://github.com/dammanhdungvn/VeriScholar.git
+cd VeriScholar
+make docker-dev
+# equivalent: docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+Open **http://localhost:5173** and log in with the seeded developer account:
+- **Email:** `dev@verischolar.edu.vn`
+- **Password:** `ScholarDev@123456`
+
+### Option B: Native Local Development (`uv` + `pnpm`)
+
+1. **Clone & Configure:**
    ```bash
    git clone https://github.com/dammanhdungvn/VeriScholar.git
    cd VeriScholar
+   cp .env.example .env
    ```
-
-2. **Run One-Command Setup**:
+2. **Start Local Infrastructure (PostgreSQL 18 + pgvector & Redis 7):**
+   ```bash
+   make infra-up
+   # equivalent: docker compose -f docker-compose.infra.yml up -d
+   ```
+3. **Install Dependencies & Initialize DB:**
    ```bash
    make setup
    ```
-   *Alternatively*: `bash scripts/dev/setup.sh`. This script installs all Python dependencies across the monorepo via `uv sync`, installs frontend packages in `apps/web` via `npm install`, and links `.env.example` to `apps/api/.env`.
-
-3. **Start Local Infrastructure**:
-   ```bash
-   docker compose up -d
-   ```
-   This spins up PostgreSQL 18 with `pgvector` and Redis 7.
-
-4. **Seed Realistic Academic Data**:
+4. **Seed 12 Landmark Papers, Knowledge Graph & Demo Account:**
    ```bash
    make seed
    ```
-   *Alternatively*: `uv run python scripts/dev/seed.py`.  
-   This populates your local database with landmark academic papers, pre-computed vector embeddings, knowledge graph nodes, and default developer credentials:
-   - **Email**: `dev@verischolar.edu.vn`
-   - **Password**: `ScholarDev@123456`
-
-5. **Start Development Servers**:
+5. **Start Backend (:8000) & Frontend (:5173):**
    ```bash
    make dev
    ```
-   *Alternatively*: `bash scripts/start-project.sh`.  
-   This launches both the FastAPI backend (`http://localhost:8000`) and the Vite React frontend (`http://localhost:5173`).
 
----
+### Option C: Full-Stack Production-Like Docker Preview
 
-### Option B: All-In-One Docker Compose (`--profile full`)
-
-If you prefer to run everything inside containers without installing Python or Node.js locally:
+Run the full containerized stack (Nginx + FastAPI + offline TeXLive/XeTeX + auto-seed):
 
 ```bash
-docker compose --profile full up --build
+docker compose up --build
+# or using prebuilt GHCR images:
+docker compose -f docker-compose.prebuilt.yml up
 ```
-
-This launches:
-- PostgreSQL 18 with `pgvector`
-- Redis 7
-- FastAPI Backend container with TeXLive support enabled
-- React 19 Frontend container served via Nginx with unbuffered SSE streaming
-
-Once containers are up, access the platform at `http://localhost:5173` and log in with `dev@verischolar.edu.vn` / `ScholarDev@123456`.
 
 ---
 
 ## Zero-Cost Local Development (`LLM_PROVIDER=mock`)
 
-VeriScholar provides a zero-key mock development mode so contributors can test the entire platform without paid external API keys:
-
-- In your `.env` file, set `LLM_PROVIDER=mock`.
-- All 3 AI assistants (`/reading`, `/graph`, `/writing`) will stream realistic, deterministic academic responses, 2D bounding-box citations, and LaTeX diffs without contacting OpenAI.
-- If you configure a real OpenAI key (either via your user profile Bring-Your-Own-Key setting or `OPENAI_API_KEY` in `.env`), the system automatically upgrades to the real OpenAI Responses API.
-
----
-
-## Repository Architecture
-
-Please read our [Architecture Guide](docs/ARCHITECTURE.md) before writing code. Key principles:
-
-- **Hexagonal Isolation (`packages/core`)**: The business domain core must remain pure Python and Pydantic. Never import FastAPI, SQLAlchemy, or I/O libraries into `packages/core`.
-- **4 Canonical Models**: VeriScholar exclusively uses canonical flagship models: `gpt-6-luna` (default), `gpt-6.1-terra`, `gpt-6.1-sol`, and `gpt-6-astra`. Do not introduce deprecated or unapproved model names.
-- **Flat Tool Schemas**: Tools passed to OpenAI Responses API must follow flat schemas (`{"type": "function", "name": "...", "parameters": ...}`).
+VeriScholar ships with a deterministic zero-key mock mode so contributors can exercise every workspace without paid API keys:
+- `LLM_PROVIDER=mock` is the default in `.env.example` and `docker-compose.yml`.
+- All assistants (`/reading`, `/graph`, `/notes`, `/writing`) stream realistic responses, 2D bounding-box citations, and LaTeX diffs without external API calls.
+- Providing an `OPENAI_API_KEY` (or Azure credentials in `.env`, or personal BYOK in the Web UI) automatically upgrades to live OpenAI Responses API reasoning.
 
 ---
 
-## Development Workflow & Conventional Commits
+## Architectural Guardrails
 
-1. **Branch Naming**:
-   - `feat/feature-name`
-   - `fix/bug-description`
-   - `docs/topic-name`
-   - `refactor/scope-name`
-
-2. **Conventional Commits**:
-   Commit messages must follow the [Conventional Commits](https://www.conventionalcommits.org/) specification:
-   ```text
-   <type>(<scope>): <short description>
-
-   [optional body]
-   ```
-   Examples:
-   - `feat(reading): add multi-source open-access resolver for arXiv papers`
-   - `fix(graph): prevent force layout node overlap on dense clusters`
-   - `docs(oss): update contributor onboarding guide`
+Read our [Architecture Guide](docs/ARCHITECTURE.md) before modifying code:
+- **Hexagonal Isolation (`packages/core`):** Pure Python Standard Library + `pydantic` only. Never import FastAPI, SQLAlchemy, Redis, OpenAI, or HTTP clients into `packages/core`.
+- **4 Canonical Models:** UI and agent defaults exclusively use `gpt-6-luna` (default), `gpt-6.1-terra`, `gpt-6.1-sol`, and `gpt-6-astra`.
+- **Flat OpenAI Responses API Tool Schemas:** Pass tools as `{"type": "function", "name": "...", "parameters": ...}` without nested `"function": {...}` wrappers.
+- **Managed Factories:** Instantiate OpenAI clients via `openai_client_factory.py` and Langfuse via `get_ai_tracing_service()`.
 
 ---
 
-## The 4 Verification Gates
+## Branching, Commits & Verification Gates
 
-Before submitting a Pull Request, all 4 verification gates must pass with **100% exit code 0**. You can run them all in one command:
-
-```bash
-bash scripts/dev/verify.sh
-```
-
-Or execute each gate individually:
-
-1. **Gate 1 — Python Linter & Formatter**:
+1. **Branch Naming:** `feat/<name>`, `fix/<name>`, `docs/<name>`, `refactor/<name>`
+2. **Conventional Commits:** `<type>(<scope>): <concise description>`
+3. **Run All 4 Mandatory Verification Gates Before Opening a PR:**
    ```bash
-   uv run ruff check . && uv run ruff format --check .
+   make verify
+   # Runs:
+   # 1. uv run ruff check . && uv run ruff format --check .
+   # 2. uv run pytest
+   # 3. npm --prefix apps/web run test -- --run
+   # 4. npm --prefix apps/web run build
    ```
-2. **Gate 2 — Backend & Architecture Boundary Tests**:
-   ```bash
-   uv run pytest
-   ```
-3. **Gate 3 — Frontend Unit Tests**:
-   ```bash
-   npm --prefix apps/web run test -- --run
-   ```
-4. **Gate 4 — Frontend Production Build**:
-   ```bash
-   npm --prefix apps/web run build
-   ```
-
----
-
-## Submitting a Pull Request
-
-1. Push your branch to your GitHub fork.
-2. Open a Pull Request targeting `main`.
-3. Complete all fields in the [Pull Request Template](.github/PULL_REQUEST_TEMPLATE.md).
-4. Verify that CI passes on GitHub Actions.
-5. Address code review feedback promptly and thoughtfully.
-
-Thank you for contributing to VeriScholar!
+4. **Pull Request Review:** Fill out `.github/PULL_REQUEST_TEMPLATE.md` and confirm CI (Gitleaks, Backend Gates, Frontend Gates, Docker Validation) is 100% green.

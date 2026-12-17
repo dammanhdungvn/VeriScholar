@@ -26,10 +26,9 @@ Tài liệu này định nghĩa 5 bất biến kiến trúc tối thượng củ
 
 ---
 
-## 4. Cô Lập Tuyệt Đối Qua E2B MicroVM Sandbox
-* **Môi trường biên dịch LaTeX:** Mọi lệnh biên dịch tài liệu LaTeX (`pdflatex`, `xelatex`, `bibtex`) và xuất PDF chạy hoàn toàn cô lập trong E2B Firecracker MicroVM container.
-* **Giới hạn an toàn:** Luôn bật cờ `--no-shell-escape` và timeout tối đa 15 giây.
-* **Cấm thực thi trên máy chủ host:** Tuyệt đối cấm gọi subprocess hệ thống hoặc thực thi script shell của người dùng trực tiếp trên máy chủ backend.
+## 4. Cô Lập Biên Dịch LaTeX (CLSILatexCompiler & E2B MicroVM Sandbox)
+* **Trình biên dịch chuẩn hóa (`CLSILatexCompiler`):** Biên dịch LaTeX (`pdflatex`, `xelatex`, `latexmk`) vận hành qua lớp cách ly `CLSILatexCompiler` (tự nhận diện engine `xelatex` cho tài liệu tiếng Việt Unicode) trong container API hoặc chuyển giao cho **E2B Firecracker MicroVM Sandbox** khi cấu hình `E2B_API_KEY`.
+* **Giới hạn an toàn bắt buộc:** Luôn bật cờ `--no-shell-escape`, giới hạn timeout 15 giây, và cấm tuyệt đối trình biên dịch di sản `tectonic` hoặc thực thi shell tùy ý từ input người dùng.
 
 ---
 

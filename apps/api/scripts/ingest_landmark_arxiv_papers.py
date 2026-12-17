@@ -56,7 +56,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 logger = structlog.get_logger("scripts.ingest_landmark_arxiv_papers")
 
-DEFAULT_USER_EMAIL = "dungdam.gg15@gmail.com"
+DEFAULT_USER_EMAIL = "dev@verischolar.edu.vn"
 DATA_PAPERS_DIR = REPO_ROOT / "data" / "papers"
 PROMOTION_MIN_CHUNK_COUNT = 50
 ARXIV_PDF_URL_TEMPLATE = "https://arxiv.org/pdf/{arxiv_id}.pdf"

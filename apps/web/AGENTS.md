@@ -1,6 +1,6 @@
 # VeriScholar Frontend Agent Rules (`apps/web`)
 
-> Áp dụng cho mọi tác vụ trong `apps/web/`. Đọc kèm [`PRODUCT_NORTH_STAR.md`](../../docs/PRODUCT_NORTH_STAR.md) & [`HANDOFF.md`](../../docs/HANDOFF.md).
+> Áp dụng cho mọi tác vụ trong `apps/web/`. Đọc kèm [`PRODUCT_NORTH_STAR.md`](../../docs/PRODUCT_NORTH_STAR.md) & [`ARCHITECTURE.md`](../../docs/ARCHITECTURE.md).
 
 ## Ràng buộc Bất biến Frontend
 1. **Đồng bộ Vỏ UI 3 Trợ Lý AI (`/reading`, `/graph`, `/writing`):**

@@ -171,9 +171,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate Deployment Shell Scripts Syntax
+      - name: Validate Deployment Shell Scripts & Compose Syntax
         run: |
-          bash -n scripts/deploy_production.sh scripts/deploy_web.sh scripts/dev/setup.sh scripts/dev/verify.sh
+          bash -n deploy/entrypoint.sh scripts/deploy_production.sh scripts/deploy_web.sh scripts/dev/setup.sh scripts/dev/verify.sh
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
+          docker compose -f docker-compose.infra.yml config -q
+          docker compose -f docker-compose.prebuilt.yml config -q
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -191,7 +195,7 @@ jobs:
 
       - name: Smoke Test Backend Docker Container
         run: |
-          docker run --rm verischolar-api:ci-test uv run --no-dev python -c "import api; print('API module verified')"
+          docker run --rm --entrypoint "" verischolar-api:ci-test uv run --no-dev python -c "import api; print('API module verified')"
 
       - name: Test Build Frontend Docker Image
         uses: docker/build-push-action@v6

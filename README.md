@@ -1,281 +1,301 @@
 <div align="center">
 
-# 🎓 VeriScholar
+# VeriScholar
 
-**Open-Source, Production-Grade Academic Research & Writing Assistant**  
-*Powered by Advanced Hybrid RAG with Strict Multimodal Grounding & Zero-Hallucination Guarantees*
+**Open-Source Academic Research, Knowledge Graph & LaTeX Co-Authoring Platform**  
+*Two-Phase Agentic RAG with 2D Bounding-Box PDF Grounding, 4-Entity GraphRAG, and Self-Healing LaTeX Compilation*
+
+**🇬🇧 English** • **[🇻🇳 Tiếng Việt](README.vi.md)**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![uv: workspace](https://img.shields.io/badge/uv-workspace-purple.svg?logo=astral&logoColor=white)](https://github.com/astral-sh/uv)
-[![FastAPI: 0.115+](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![PostgreSQL: 18 + pgvector](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791.svg?logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
-[![Docker: Compose](https://img.shields.io/badge/Docker-Compose-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
-[![React: 19](https://img.shields.io/badge/React-19-61DAFB.svg?logo=react&logoColor=black)](https://react.dev)
-[![TypeScript: 6.0](https://img.shields.io/badge/TypeScript-6.0-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Vite: 8.2+](https://img.shields.io/badge/Vite-8.2%2B-646CFF.svg?logo=vite&logoColor=white)](https://vitejs.dev)
+[![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/downloads/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Async%20%2B%20SSE-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![PostgreSQL 18 + pgvector](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791.svg?logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
+[![Redis 7](https://img.shields.io/badge/Redis-7-DC382D.svg?logo=redis&logoColor=white)](https://redis.io)
+[![React 19](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg?logo=react&logoColor=black)](https://react.dev)
+[![Docker Compose](https://img.shields.io/badge/Docker-Multi--Mode-2496ED.svg?logo=docker&logoColor=white)](docker-compose.yml)
 [![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg?logo=ruff&logoColor=white)](https://github.com/astral-sh/ruff)
 
-[Overview](#-overview) •
-[The 4 Core Spaces](#-the-4-core-spaces) •
-[Architecture](docs/ARCHITECTURE.md) •
-[Monorepo Packages](#-monorepo-packages) •
+[Product Demo](#-product-demo) •
+[Workspaces](#-unified-research-workspaces) •
+[Architecture](#-architecture) •
 [Quickstart](#-quickstart) •
+[Configuration](#-configuration) •
 [Verification Gates](#-the-4-verification-gates) •
-[Documentation](#-documentation--specifications) •
-[Contributing](CONTRIBUTING.md) •
-[Security](SECURITY.md) •
-[License](#-license)
+[Documentation](#-documentation) •
+[Contributing](CONTRIBUTING.md)
 
 </div>
 
 ---
 
-## 📖 Overview
+## Overview
 
-**VeriScholar** is an open-source, production-grade academic intelligence platform engineered for researchers, scientists, and students. Unlike generic conversational AI tools that suffer from subtle hallucinations, vague attributions, and severed document context, VeriScholar enforces **verifiable, citation-grounded synthesis**. Every claim, mathematical derivation, and empirical statistic synthesized by the platform is visually linked to exact coordinates (`BoundingBox`) on the source PDF pages.
+**VeriScholar** is an open-source research intelligence platform designed for researchers, graduate students, and engineers. Instead of generic chat interfaces that hallucinate citations or flatten scientific PDFs into broken plain text, VeriScholar unifies **literature discovery, deep paper reading, cross-paper Knowledge Graph exploration, structured study notes, and agentic LaTeX writing** on a single verifiable knowledge store.
 
-### The Core Problem Solved
-Traditional academic tools and standard RAG pipelines suffer from major systemic breakdowns:
-- **Spatial Blindness & Layout Loss:** Truncating academic PDFs into unstructured text chunks destroys two-column layout flow, tables, figures, and mathematical formulas. VeriScholar treats papers as structured multimodal artifacts with 2D bounding boxes normalized on the document canvas.
-- **Hallucinated Literature Citations:** Generic LLMs frequently invent citations or misattribute empirical findings. VeriScholar enforces strict evidence gating: if evidence is absent in the indexed papers, the system explicitly abstains rather than synthesizing unsubstantiated claims.
-- **Siloed Cognitive Stages:** Reading papers, mapping cross-citation networks, managing personal literature collections, and authoring LaTeX publications are conventionally fragmented across separate tools. VeriScholar unifies this entire scholarly workflow into 4 synchronized spaces.
-- **Broken Agent Compilation Loops:** AI writing assistants frequently produce LaTeX code that fails to compile due to missing packages, mismatched delimiters, or corrupted BibTeX keys. VeriScholar embeds an agentic ReAct sandbox with iterative compiler diagnostics and automated self-healing.
+Every synthesized explanation, mathematical derivation, and empirical comparison is anchored to **2D Bounding Box coordinates (`[Cite:...]`)** directly on the original PDF page, with native reasoning traces and Langfuse observability.
 
----
-
-## 🌌 The 4 Core Spaces
-
-VeriScholar 2.0 organizes the researcher's cognitive journey into 4 specialized, synchronized spaces:
-
-### 1. Deep Reading (`/reading`)
-An immersive dual-pane reading environment that pairs an interactive PDF canvas with a rigorous pedagogical assistant:
-- **Socratic Assistant (`SocraticAssistant`):** Conducts 5-layer pedagogical inquiry dissecting papers across (1) Intuitive Analogy, (2) Mathematical Formalism, (3) Architectural Breakdown, (4) Empirical Rigor, and (5) Critical Frontiers & Limitations.
-- **Hybrid RAG with Visual PDF Grounding:** Combines dense semantic vector search (`BGE-M3` 1024-dim with HNSW indexing in PostgreSQL via `pgvector`) and sparse lexical search (`tsvector` BM25) fused via Reciprocal Rank Fusion (RRF), followed by deterministic cross-encoder reranking (`FlashRank`).
-- **2D Bounding Box Citations (`[Cite:...]`):** In-text citations link to normalized coordinates `[x0, y0, x1, y1, page]` (1-indexed, top-left origin) rendered directly as interactive highlight overlays on the React 19 + PDF.js canvas.
-
-### 2. Knowledge Graph (`/graph`)
-A force-directed conceptual universe that visualizes semantic relationships and causal connections across your literature:
-- **Interactive Force-Directed Canvas:** High-performance Cytoscape & D3 canvas rendering papers, methods, datasets, and metric nodes with galaxy physics and bounding force simulation preventing node drift.
-- **Celestial Twinkle Pulse:** Ambient idle twinkle animations that illuminate foundational hubs, high-impact citations, and active research clusters.
-- **Ego-Graph Spotlight:** Focused 1-hop and 2-hop subgraph isolation around focal papers or concepts, pruning visual noise for targeted literature exploration.
-- **Socratic Graph Assistant (`GraphAgent`):** Dedicated graph co-pilot equipped with academic web search (arXiv) to analyze methodology lineages and surface unexplored research gaps.
-- **PaperDeltaDrawer:** 3-second rapid comparison drawer dissecting Foundation, Technical Delta, and Empirical Bottlenecks across connected papers without leaving the canvas.
-
-### 3. Paper Projects & Writing Sandbox (`/writing`)
-An agentic authoring workspace bridging literature synthesis directly into LaTeX publication:
-- **Academic Co-Author Agent (`LatexCoauthorAgent`):** An intelligent writing partner supporting inline drafting, methodology formulation, theorem structuring, and abstract synthesis.
-- **ReAct Sandbox with CLSI Self-Healing Loop:** Local / cloud sandbox compilation environment that captures compilation logs, parses TeX errors, and executes up to 3 iterative automated self-healing repair cycles (`SandboxWorkspace`).
-- **BibTeX Integrity & Academic Formatting:** Automated citation deduplication, orphaned citation prevention, `booktabs` table styling, and cross-reference validation.
-- **Interactive Diff Review:** Side-by-side visual diff comparison between agent revisions and user drafts, featuring 1-click accept/revert and optimistic concurrency control (OCC).
-
-### 4. My Library (`/library`)
-A centralized academic shelf providing structured collection management:
-- **Academic Paper Shelf:** Unified document repository with multi-attribute filtering, persistent library ownership (`is_persistent`), and fast metadata search.
-- **Hierarchical Folder Scoping:** Topic-focused research folders with dynamic badge counts, enabling fine-grained scoping of both reading sessions and knowledge graph queries.
-- **Academic Metadata Tagging:** Automated extraction of authors, venues, publication years, abstracts, and taxonomy categories.
-- **Terracotta Badge Indicator:** Clear visual indicators distinguishing starred bookmarks (`is_starred`) from persistent library items, with 1-click launch into Deep Reading or Knowledge Graph exploration.
+### Problems VeriScholar Solves
+- **Layout Loss & Spatial Blindness:** Naive PDF chunkers destroy two-column layouts, equations, and figures. VeriScholar preserves 2-column reading order and normalized 2D coordinates on every indexed chunk.
+- **Unverified Citations:** Generic LLMs fabricate references or misquote metrics. VeriScholar enforces Hybrid Retrieval (`pgvector` HNSW 1536d + PostgreSQL `tsvector` BM25 + RRF) gated by Corrective RAG (CRAG) verification and visual PDF grounding.
+- **Fragmented Research Workflow:** Reading PDFs, mapping cross-paper methodology lineages, taking study notes, and authoring LaTeX manuscripts usually span five disconnected apps. VeriScholar links all stages on one ACID PostgreSQL + `pgvector` database.
+- **Fragile AI LaTeX Edits:** AI-generated LaTeX often breaks compilation. VeriScholar pairs its `LatexCoauthorAgent` with a ReAct sandbox (`CLSILatexCompiler` / E2B MicroVM) that inspects compiler diagnostics, repairs errors iteratively, and presents clean side-by-side diffs.
 
 ---
 
-## 🏛 Architecture
+## 🎬 Product Demo
 
-VeriScholar adheres strictly to **Clean Architecture / Ports & Adapters (Hexagonal)** principles:
+> **Try the full platform locally in 1 command (zero API keys required):**
+> ```bash
+> git clone https://github.com/dammanhdungvn/VeriScholar.git && cd VeriScholar
+> docker compose up --build
+> ```
+> Open **http://localhost:5173** and sign in with the auto-seeded developer account:  
+> **Email:** `dev@verischolar.edu.vn` • **Password:** `ScholarDev@123456`  
+> *(Boots with 12 seeded landmark papers, populated 4-entity Knowledge Graph, offline EN/VI LaTeX compilation, and zero-cost mock AI streaming — add an OpenAI/Azure key via `.env` or in-app BYOK anytime to switch to live reasoning.)*
+
+### Interactive Workspace Walkthrough
+
+| Workspace Dashboard | Academic Paper Discovery |
+| :---: | :---: |
+| ![Workspace Dashboard](docs/assets/dashboard.png) | ![Paper Discovery](docs/assets/paper-discovery.png) |
+| *Unified researcher dashboard with session history, quick launchers, and workspace navigation.* | *Multi-source discovery across arXiv, Semantic Scholar, CrossRef, and Exa with 1-click PDF ingestion.* |
+
+| Deep Reading & 2D Bounding-Box Grounding (`/reading`) | 4-Entity Knowledge Graph Explorer (`/graph`) |
+| :---: | :---: |
+| ![Deep Reading](docs/assets/deep-reading.png) | ![Knowledge Graph](docs/assets/knowledge-graph.png) |
+| *Dual-pane PDF canvas with interactive `[Cite:...]` 2D bounding-box overlays, Socratic 5-layer dissection, and real-time reasoning traces.* | *Force-directed Cytoscape canvas linking `Paper`, `Method`, `Dataset`, and `MetricResult` entities with Ego-Graph Spotlight and `PaperDeltaDrawer`.* |
+
+| Academic Library & Folder Scoping (`/library`) | Agentic LaTeX Writing Studio (`/writing`) |
+| :---: | :---: |
+| ![My Library](docs/assets/my-library.png) | ![Writing Studio](docs/assets/writing-studio.png) |
+| *Hierarchical research folders, CAS SHA-256 deduplicated PDF storage, and 1-click launch into Reading or Graph.* | *Dual-pane LaTeX editor with `LatexCoauthorAgent`, iterative self-healing PDF compilation, BibTeX hygiene, and visual diff review.* |
+
+| Bring Your Own Key (BYOK) Vault | End-to-End Langfuse AI Tracing |
+| :---: | :---: |
+| ![BYOK Settings](docs/assets/byok-settings.png) | ![Langfuse Tracing](docs/assets/langfuse-tracing.png) |
+| *Encrypted user-supplied API key vault so researchers can connect personal OpenAI or Azure credentials safely.* | *Structured OpenAI Responses API token/cache accounting and multi-stage agent trace inspection in Langfuse.* |
+
+---
+
+## Unified Research Workspaces
+
+| Route | Assistant / Engine | Key Capabilities |
+| :--- | :--- | :--- |
+| **`/reading`** | `SocraticAssistant` | Multi-tab PDF canvas, 5-layer pedagogical dissection (Intuition → Math → Architecture → Empirical Rigor → Frontiers), Hybrid RAG + CRAG, `[Cite:...]` 2D bounding-box highlight overlays. |
+| **`/graph`** | `GraphAgent` | 4-entity Knowledge Graph (`Paper`, `Method`, `Dataset`, `MetricResult`) stored natively in PostgreSQL + `pgvector`, Louvain community summaries, Ego-Graph Spotlight, `PaperDeltaDrawer` rapid paper comparison. |
+| **`/notes`** | Study & Synthesis Studio | Structured personal research notes, interactive study lessons, and cross-session synthesis backed by hybrid retrieval. |
+| **`/writing`** | `LatexCoauthorAgent` | ReAct agent workspace with `CLSILatexCompiler` (offline `pdflatex` + `xelatex`) or E2B MicroVM sandbox, automated compile self-healing loop, BibTeX cleanup, and side-by-side Diff Review with optimistic concurrency control. |
+| **`/library` & `/search`** | Discovery & CAS Shelf | Concurrent multi-source paper search (arXiv, Semantic Scholar, CrossRef, Exa), SHA-256 content-addressable PDF deduplication, and folder-scoped corpus management. |
+
+---
+
+## Architecture
+
+### 1. Two-Phase Agentic RAG Pipeline
+
+VeriScholar unifies **Advanced Hybrid RAG**, **4-Entity GraphRAG**, **LangGraph ReAct orchestration**, and **CRAG verification** over one shared knowledge store:
 
 ```mermaid
-flowchart TD
-    subgraph CLIENT ["Client Layer (apps/web)"]
-        UI["React 19 + TypeScript + Vite"]
-        Viewer["PDF.js Grounding Canvas Overlay"]
-        GraphCanvas["Cytoscape Ego-Graph Canvas"]
-        Sandbox["Writing & LaTeX Sandbox Workspace"]
+flowchart TB
+    subgraph INDEXING ["Phase 1 — Indexing Pipeline"]
+        PDF["Academic PDF Documents"] --> Layout["2-Column Layout Parser and 2D BBox Extractor"]
+        Layout --> Chunks["Spatial Chunks with Normalized Coordinates"]
+        Chunks --> Store[("Unified Knowledge Store: PostgreSQL 18 + pgvector HNSW 1536d + tsvector BM25 + 4-Entity Graph + Louvain Summaries")]
     end
 
-    subgraph TRANSPORT ["Delivery & Observability (apps/api)"]
-        ASGI["Pure ASGI Tracing Middleware"]
-        Router["FastAPI HTTP & SSE Streaming Endpoints"]
-        LogEngine["Structlog + PII Masking Engine"]
-        Agents["SocraticAssistant | GraphAgent | LatexCoauthorAgent"]
+    subgraph QUERY ["Phase 2 — Agentic RAG Query Pipeline"]
+        User["Researcher Query"] --> Thought["ReAct Thought: Plan and Route"]
+        Thought --> Action["ReAct Action: Select Specialized Tools"]
+        Action --> HybridRAG["Advanced Hybrid RAG: Dense + BM25 + RRF + Reranker"]
+        Action --> GraphRAG["GraphRAG: Local, Global, and Hybrid Entity Traversal"]
+        Action --> ExecTools["External Search and LaTeX Sandbox Tools"]
+        HybridRAG --> Obs["Observation: Evidence and Diagnostics"]
+        GraphRAG --> Obs
+        ExecTools --> Obs
+        Store --> HybridRAG
+        Store --> GraphRAG
+        Obs --> CRAG{"CRAG Verification Gate"}
+        CRAG -->|Insufficient or Compile Error| Thought
+        CRAG -->|Verified Evidence| Synth["OpenAI Responses API Synthesis"]
+        Synth --> Answer["Grounded Response with 2D BBox Citations and SSE Reasoning Trace"]
     end
-
-    subgraph DOMAIN ["Pure Domain Core (packages/core)"]
-        Ports["DocumentParserPort | VectorStorePort | LLMGatewayPort"]
-        Models["DocumentChunk | BoundingBox | GroundingCitation"]
-        Engine["Hybrid Search (RRF) + FlashRank Reranker Pipeline"]
-    end
-
-    subgraph INFRA ["Infrastructure & Adapters"]
-        PDF["PyMuPDF / Docling Layout Parsers"]
-        PG[("PostgreSQL 18 + pgvector (HNSW) + tsvector")]
-        Redis[("Redis 7 Session & Cache")]
-        LLMGateway["OpenAI Responses API (GPT-6 Luna, Terra, Sol, Astra)"]
-    end
-
-    UI -->|HTTP / SSE Stream| ASGI
-    Viewer -.->|Render BBox Overlay| UI
-    GraphCanvas -.->|Ego-Graph Spotlight| UI
-    Sandbox -.->|CLSI Compilation| UI
-    ASGI --> Router
-    Router --> LogEngine
-    Router --> Agents
-    Agents --> Ports
-    Ports --> Models
-    Engine --> Ports
-    Ports --> PDF
-    Ports --> PG
-    Ports --> Redis
-    Ports --> LLMGateway
 ```
 
-### Architectural Highlights
-- **Hexagonal Isolation:** The business domain in `packages/core` relies only on Python standard libraries and `pydantic`. It contains zero dependencies on databases, web frameworks, or transport protocols.
-- **Pure ASGI Observability:** `PureASGITracingMiddleware` intercepts raw ASGI events (`http.response.start`) to measure exact Time-To-First-Byte (TTFB) and total latency without buffering streaming responses in memory.
-- **Defensive PII Sanitization:** In-memory redaction filters mask OpenAI project keys (`sk-proj-...`), JWT authorization headers, and confidential tokens across all structured logs.
-- **Canonical Model Alignment:** Built natively for OpenAI Responses API with flat schema definitions and canonical flagship models (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`).
-- **In-Depth Guide:** For complete architectural diagrams, layer boundaries, and mechanical boundary testing invariants, see the [Contributor Architecture Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md).
+### 2. Four-Layer Hexagonal Stack
+
+VeriScholar enforces strict **Hexagonal (Ports & Adapters)** isolation: `packages/core` contains pure domain models, ports, and RRF/grounding algorithms with zero framework or I/O imports.
+
+```mermaid
+flowchart LR
+    subgraph L1 ["Layer 1: Presentation and Streaming"]
+        React["React 19"]
+        TS["TypeScript"]
+        SSE["SSE Real-Time Token Stream"]
+    end
+
+    subgraph L2 ["Layer 2: Application and Agent Runtime"]
+        Py["Python 3.12"]
+        FastAPI["FastAPI Async Gateway"]
+        LangGraph["LangGraph ReAct Orchestrator"]
+        GPT6["OpenAI GPT-6 Flagship Models"]
+    end
+
+    subgraph L3 ["Layer 3: Unified Data and Cache"]
+        PG[("PostgreSQL 18 ACID")]
+        PGV[("pgvector HNSW 1536d")]
+        Redis[("Redis 7 Cache and Sessions")]
+    end
+
+    subgraph L4 ["Layer 4: Infrastructure and LLMOps"]
+        E2B["CLSI TeXLive and E2B Sandbox"]
+        Langfuse["Langfuse Observability"]
+        Docker["Multi-Mode Docker and Nginx"]
+    end
+
+    L1 --> L2
+    L2 --> L3
+    L2 --> L4
+```
+
+*Canonical OpenAI Responses API models supported in UI and agents: `gpt-6-luna` (default), `gpt-6.1-terra`, `gpt-6.1-sol`, and `gpt-6-astra`.*
+
+For deeper layer contracts and mechanical boundary tests, see the [Architecture Guide](docs/ARCHITECTURE.md) and [Database ERD](docs/DATABASE_ERD.md).
 
 ---
 
-## 📦 Monorepo Packages
+## Quickstart
 
-| Package | Location | Role | Documentation |
-| :--- | :--- | :--- | :--- |
-| **`core`** | [`packages/core/`](packages/core/) | Pure Domain Core | Pure domain models (`DocumentChunk`, `BoundingBox`), Ports, and Hybrid Search RRF algorithms. |
-| **`api`** | [`apps/api/`](apps/api/) | Delivery & Observability | FastAPI backend, pure ASGI TTFB tracing, OpenAI Responses API agents, and storage adapters. 👉 **[Read API Guide](apps/api/README.md)** |
-| **`web`** | [`apps/web/`](apps/web/) | User Interface | React 19, TypeScript, Tailwind CSS, PDF.js canvas, Cytoscape graph, and LaTeX sandbox. 👉 **[Read Web Guide](apps/web/README.md)** |
-| **`infra`** | [`docker-compose.yml`](docker-compose.yml) | Infrastructure | Multi-container stack with PostgreSQL 18 (`pgvector` HNSW) and Redis 7. |
+Choose the workflow that fits your machine:
 
----
+### Option 1: Docker One-Command (Recommended for Quick Try)
 
-## 🚀 Quickstart
+No local Python, Node.js, TeXLive, or `.env` configuration required:
 
-### Prerequisites
-- **Python 3.12+**
-- **[uv](https://docs.astral.sh/uv/)** (ultra-fast Python package and project manager)
-- **Node.js 20+** & **npm** (or **[pnpm](https://pnpm.io/)**)
-- **Docker & Docker Compose** (for PostgreSQL 18 + `pgvector` and Redis 7)
-
-### 1. Clone & Install Dependencies
 ```bash
 git clone https://github.com/dammanhdungvn/VeriScholar.git
 cd VeriScholar
-
-# Install all Python workspace dependencies (core, api, dev tools)
-uv sync --all-packages
-
-# Install Frontend dependencies
-npm --prefix apps/web install
+docker compose up --build
 ```
 
-### 2. Launch Local Database Infrastructure
-Start containerized PostgreSQL with `pgvector` and Redis:
-```bash
-# Start PostgreSQL 18 + pgvector and Redis 7 in the background
-docker compose up -d
+- **Web UI:** http://localhost:5173
+- **Interactive OpenAPI Docs:** http://localhost:8000/docs
+- **Demo Account:** `dev@verischolar.edu.vn` / `ScholarDev@123456`
+- **Offline LaTeX Included:** Builds with TeXLive + XeTeX (`INSTALL_TEXLIVE=true`) so both English and Vietnamese LaTeX projects compile offline in `/writing`. Want a smaller/faster image when using E2B Cloud instead? Run `INSTALL_TEXLIVE=false docker compose up --build`.
+- **Switch to Real AI Models:** Copy `.env.example` to `.env`, set `LLM_PROVIDER=openai` (or `azure`) plus your API key, and restart `docker compose up -d` — or enter your key directly in the in-app **BYOK Settings** modal.
 
-# Verify containers are healthy
-docker compose ps
-# Expected: verischolar-postgres-dev ... Up (healthy)
+### Option 2: Prebuilt GHCR Images (Fastest — Zero Local Build)
+
+Pull prebuilt container images directly from GitHub Container Registry:
+
+```bash
+docker compose -f docker-compose.prebuilt.yml up
+# or: make docker-prebuilt
 ```
 
-### 3. Configure Environment Variables
-Copy and customize the root environment template:
+### Option 3: Contributor Development Workflows
+
+#### A. Docker Hot-Reload (No Host Python/Node Needed)
+Mounts `./apps/api/src`, `./packages/core/src`, and `./apps/web` with live `uvicorn --reload` and Vite HMR:
+
 ```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+# or: make docker-dev
+```
+
+#### B. Native Local Development (`uv` + `pnpm`)
+**Prerequisites:** Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 22+, [pnpm](https://pnpm.io/), Docker (for PostgreSQL + Redis).
+
+```bash
+git clone https://github.com/dammanhdungvn/VeriScholar.git
+cd VeriScholar
 cp .env.example .env
-```
-Ensure your database credentials and optional `OPENAI_API_KEY` are configured in `.env` (or leave `LLM_PROVIDER=mock` for zero-cost local development without paid API keys). See [API Configuration Guide](apps/api/README.md#%EF%B8%8F-configuration-reference).
 
-### 4. Seed Landmark Papers & Developer Account
-Populate your local database with sample papers, vector embeddings, and knowledge graph entities:
-```bash
-make seed
+make infra-up    # Starts PostgreSQL 18 (pgvector) + Redis 7
+make setup       # Installs Python (uv) & Web (pnpm) dependencies and initializes DB
+make seed        # Seeds 12 landmark papers, Knowledge Graph & demo account
+make dev         # Launches FastAPI (:8000) and Vite (:5173)
 ```
-Default seeded credentials:
-- **Email**: `dev@verischolar.edu.vn`
-- **Password**: `ScholarDev@123456`
-
-### 5. Launch Development Servers
-Launch both the FastAPI backend and the Vite frontend:
-```bash
-make dev
-```
-Open your browser at `http://localhost:5173`. Interactive OpenAPI documentation is accessible at `http://localhost:8000/docs`.
 
 ---
 
-### Alternative: All-In-One Docker Compose (`--profile full`)
-Run the full VeriScholar stack (PostgreSQL 18 + `pgvector`, Redis 7, FastAPI backend with TeXLive, and React 19 frontend via Nginx) inside Docker without local Python or Node dependencies:
-```bash
-docker compose --profile full up --build
-```
-Access the application at `http://localhost:5173` and log in with `dev@verischolar.edu.vn` / `ScholarDev@123456`.
+## Configuration
+
+Copy `.env.example` to `.env` to customize providers or integrations (Docker automatically reads `.env` if present while overriding container-internal `DATABASE_URL` and `REDIS_URL`):
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `LLM_PROVIDER` | `mock` | `mock` (zero-cost local demo), `openai`, `azure`, `gemini`, or `ollama`. |
+| `OPENAI_API_KEY` | *(empty)* | OpenAI API key for live Responses API synthesis and 1536d embeddings. |
+| `OPENAI_MODEL` | `gpt-6-luna` | Default model (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`). |
+| `AZURE_OPENAI_API_KEY` | *(empty)* | Optional Azure AI Foundry / Azure OpenAI credentials (`LLM_PROVIDER=azure`). |
+| `EXA_API_KEY` | *(empty)* | Optional Exa semantic search integration alongside arXiv & Semantic Scholar. |
+| `E2B_API_KEY` | *(empty)* | Optional E2B MicroVM cloud sandbox for isolated LaTeX execution (falls back to local TeXLive). |
+| `LANGFUSE_ENABLED` | `false` | Set `true` with `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` for real-time LLM tracing. |
+| `AUTO_SEED_DEV_DATA` | `true` | Auto-seeds landmark papers + Knowledge Graph on first empty Docker boot. |
+| `INSTALL_TEXLIVE` | `true` *(compose)* | Controls TeXLive + XeTeX installation inside the API Docker image. |
 
 ---
 
-## 🛡 The 4 Verification Gates
+## Project Structure
 
-VeriScholar enforces 4 mandatory verification gates across both Python and TypeScript stacks. Every change must achieve 100% exit code 0 before merging:
+```text
+VeriScholar/
+├── packages/core/             # Pure Hexagonal Domain Core (entities, ports, RRF & grounding)
+├── apps/
+│   ├── api/                   # FastAPI REST/SSE backend, LangGraph agents, SQLAlchemy 2.0, evals
+│   └── web/                   # React 19 + TypeScript + Vite + Tailwind + PDF.js + Cytoscape SPA
+├── deploy/                    # Dockerfile.api, Dockerfile.web, entrypoint.sh, Nginx SSE configs
+├── infra/postgres/            # PostgreSQL pgvector initialization SQL
+├── data/papers/               # Seed landmark paper fixtures
+├── docs/                      # Living documentation (ARCHITECTURE, DATABASE_ERD, PRODUCT_NORTH_STAR, assets)
+├── scripts/                   # Dev setup, seeding, verification & production rollout scripts
+├── docker-compose.yml         # Default 1-command full stack
+├── docker-compose.dev.yml     # Hot-reload Docker dev overlay
+├── docker-compose.infra.yml   # Postgres + Redis only (native dev)
+└── docker-compose.prebuilt.yml # Zero-build GHCR images stack
+```
+
+---
+
+## The 4 Verification Gates
+
+Every pull request must pass all 4 verification gates with exit code 0 (`make verify`):
 
 ```bash
 # Gate 1: Python Linter & Formatter (Ruff)
 uv run ruff check . && uv run ruff format --check .
 
-# Gate 2: Full Backend & Architectural Boundary Test Suite (Pytest)
+# Gate 2: Backend, Hexagonal Boundary & OSS Hygiene Suite (Pytest)
 uv run pytest
 
-# Gate 3: Frontend Unit Tests (Vitest)
+# Gate 3: Frontend Unit & Component Suite (Vitest)
 npm --prefix apps/web run test -- --run
 
-# Gate 4: Frontend Production Typecheck & Build (Vite)
+# Gate 4: TypeScript Check & Production Bundle (Vite)
 npm --prefix apps/web run build
 ```
 
-### Verification Gate Checkpoints
-- [x] **Gate 1 (Ruff):** Zero linting errors and 100% compliant formatting across all Python files.
-- [x] **Gate 2 (Pytest):** 684+ unit, integration, and mechanical architecture boundary tests passing cleanly (enforcing pure Hexagonal boundaries, banning legacy artifacts, and forbidding broken relative markdown links or `file:///` URLs).
-- [x] **Gate 3 (Vitest):** 78 test suites and 431+ unit tests passing cleanly across React components, Zustand stores, and visual canvas utilities.
-- [x] **Gate 4 (Build):** Strict TypeScript compilation (`tsc -b`) and production asset bundling with zero type errors.
+---
+
+## Documentation
+
+- **[Documentation Portal](docs/README.md)** — Central index of living technical guides
+- **[Architecture Guide](docs/ARCHITECTURE.md)** — Two-phase Agentic RAG design, Hexagonal boundaries, and SSE streaming
+- **[Database ERD](docs/DATABASE_ERD.md)** — PostgreSQL 18 + `pgvector` schema and entity relationships
+- **[Product North Star](docs/PRODUCT_NORTH_STAR.md)** — Core AI philosophy, canonical models, and workflow design
+- **[Backend API Guide](apps/api/README.md)** & **[Frontend Web Guide](apps/web/README.md)** — Package-level developer handbooks
+- **[Changelog](CHANGELOG.md)** — Release history and milestones
 
 ---
 
-## 📚 Documentation & Specifications
+## Contributing & Community
 
-The authoritative specifications and living engineering guides are maintained across:
-- **[Contributor Architecture Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md):** Clean Hexagonal design, monorepo directory layout, data flows, and mechanical boundary invariants.
-- **[Product North Star (`docs/PRODUCT_NORTH_STAR.md`)](docs/PRODUCT_NORTH_STAR.md):** Core product mission, 4 canonical models, 3 AI assistants, and non-negotiable UX laws.
-- **[Session State Handoff (`docs/HANDOFF.md`)](docs/HANDOFF.md):** Living session state, recent refactoring milestones, and protected system invariants.
-- **[Universal Agent Constitution (`.agents/AGENTS.md`)](.agents/AGENTS.md):** Behavioral protocol, Hexagonal isolation rules, and mandatory verification gates.
-- **[Specifications Portal (`docs/README.md`)](docs/README.md):** Master index of Business Analysis PRDs (`00..08`) and Technical Architecture Specs (`00..09`).
-  - [PRD 00: Overview & Scope Cleanup](docs/PRD/00-overview-and-cleanup.md)
-  - [PRD 01: Authentication, Profile & BYOK](docs/PRD/01-auth-and-user.md)
-  - [PRD 02: Discovery & Documents CRUD](docs/PRD/02-discovery-and-documents-crud.md)
-  - [PRD 03: Sessions & Deep Reading CRUD](docs/PRD/03-sessions-and-deep-reading-crud.md)
-  - [PRD 04: Context Table & Roadmap](docs/PRD/04-context-table-and-roadmap.md)
-  - [PRD 05: Favorite Library & 4-Entity GraphRAG](docs/PRD/05-favorite-library-and-graphrag.md)
-  - [PRD 06: Agentic Overleaf Writing Workspace](docs/PRD/06-agentic-overleaf-writing.md)
-  - [PRD 07: Monitoring, Observability & Langfuse](docs/PRD/07-monitoring-and-langfuse.md)
-  - [PRD 08: Azure Ubuntu Deployment & System Evaluation](docs/PRD/08-deployment-and-system-evaluation.md)
-  - [Technical Spec 09: Deployment, CI/CD & Evaluation Spec](docs/specs/09-deployment-cicd-and-evaluation-spec.md)
+Contributions are welcome! Please read:
+1. [Contributing Guide](CONTRIBUTING.md) — Local setup, Docker dev mode, branching, and Conventional Commits
+2. [Code of Conduct](CODE_OF_CONDUCT.md)
+3. [Security Policy](SECURITY.md)
 
----
+## License
 
-## 🤝 Contributing
-
-We welcome contributions to VeriScholar! Before opening a pull request, please:
-1. Review our [Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md) for local setup, branching, and PR workflows.
-2. Review our [Code of Conduct (`CODE_OF_CONDUCT.md`)](CODE_OF_CONDUCT.md) and [Security Policy (`SECURITY.md`)](SECURITY.md).
-3. Review our [Contributor Architecture Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) and [`.agents/AGENTS.md`](.agents/AGENTS.md) for architectural invariants.
-4. Ensure commit messages follow Conventional Commits: `<type>(<scope>): <description>`.
-5. Verify that all [4 Verification Gates](#-the-4-verification-gates) pass cleanly with zero errors (`bash scripts/dev/verify.sh`).
-
----
-
-## 📄 License
-
-This project is licensed under the terms of the **MIT License**. See the [LICENSE](LICENSE) file for details.
-
----
-
-<div align="center">
-  <sub>Built with precision for researchers worldwide by <b>Dam Manh Dung</b>.</sub>
-</div>
+Released under the [MIT License](LICENSE).

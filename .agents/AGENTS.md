@@ -1,7 +1,7 @@
 # VERISCHOLAR UNIVERSAL AGENT CONSTITUTION & ROUTER
 
 > **Bản quyền kiến trúc:** VeriScholar MVP — Monorepo Agent Harness
-> **Quy chuẩn:** Giữ file này cô đọng (< 150 dòng, < 24 KB). Đọc [`PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md) & [`HANDOFF.md`](../docs/HANDOFF.md) trước mọi thay đổi; chi tiết kỹ thuật nạp qua `.agents/skills/`.
+> **Quy chuẩn:** Giữ file này cô đọng (< 150 dòng, < 24 KB). Đọc [`PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md) & [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md) trước mọi thay đổi; chi tiết kỹ thuật nạp qua `.agents/skills/`.
 
 ---
 
@@ -15,7 +15,7 @@ VeriScholar là nền tảng Nghiên cứu Khoa học Toàn trình giải phóng
    * `/writing` $\rightarrow$ `LatexCoauthorAgent`: ReAct Sandbox (`SandboxWorkspace`) + CLSI Self-Healing loop + Academic Skills (`booktabs`, BibTeX sạch, Consistency Check) + Diff Review.
    * **Vỏ UI chung:** Đồng bộ Header + nút `✕` thu gọn/FAB + `ModelSelectorPopover` (4 GPT-6 models) + `ReasoningPopover` + `AcademicMarkdownRenderer`; `WorkspaceThreadSwitcher` trên cả 4 trợ lý bắt buộc dùng `triggerVariant="icon"` (`<History />`, cấm `triggerVariant="pill"`), `DashboardTaskbar` tự nạp động theo bộ lọc (cấm truyền cứng `propSessions` từ `AppLayout` làm đóng băng bộ lọc), và cấm để phiên kiểm thử `[Eval QC]%` lẫn vào lịch sử người dùng.
 4. **Hợp đồng OpenAI Responses API:** Tools truyền vào `client.responses.create` **bắt buộc dùng schema phẳng** `{"type": "function", "name": "...", "parameters": ...}`; **cấm** bọc lồng `"function": {...}` hoặc dùng adapter Chat Completions cũ.
-5. **Tài liệu Nền tảng:** Toàn bộ mã nguồn bám sát [`docs/PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md), [`docs/PRD/`](../docs/PRD), [`docs/specs/`](../docs/specs) và trạng thái sống tại [`docs/HANDOFF.md`](../docs/HANDOFF.md).
+5. **Tài liệu Nền tảng:** Toàn bộ mã nguồn bám sát [`docs/PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md), [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) và [`docs/DATABASE_ERD.md`](../docs/DATABASE_ERD.md).
 
 ---
 
@@ -27,8 +27,7 @@ Khi User phản hồi sai sót kỹ thuật, review code, **hoặc thay đổi/h
    * *Lệnh cấm tiếp thị & Quy chuẩn Ngôn ngữ UI/UX (Ranh giới Content vs Controls)* $\rightarrow$ Tuyệt đối cấm marketing slogans ("Overleaf-grade", v.v.). Phân định nghiêm ngặt:
      - **Nội dung tri thức (Content):** Phân tích, tóm tắt, giải thích cơ chế, key insights, research gaps, thesis opportunities $\rightarrow$ Dùng tiếng Việt tự nhiên, súc tích, dễ hiểu cho người dùng/nhà đầu tư (bảo lưu từ khóa AI/CS quốc tế: Transformer, Attention, LoRA, RAG, KV-Cache, PyTorch, arXiv).
      - **Nút bấm, Tabs, Điều hướng, Thao tác UI & Pill Trích dẫn (Buttons, Controls & Citation Pills):** Bắt buộc giữ 100% TIẾNG ANH chuẩn mực quốc tế (`Knowledge Graph`, `View in Graph`, `AI Graph Assistant`, `Open in Reader`, `Open Studio`, `Compare Paper`, `Copy`, `Export CSV`, `Category:`, `Papers`...). **TUYỆT ĐỐI CẤM** dịch "Graph" thành "Đồ thị", Việt hóa các nút bấm/tabs/nhãn điều hướng, hoặc gắn nhãn văn xuôi tiếng Việt vào pill trích dẫn `[Cite:N|Label]` của bài báo tiếng Anh (bắt buộc dùng keyword kỹ thuật tiếng Anh chuẩn như `Self-Reflection`, `Fast Decoding`, `Community Summaries`).
-   * *Thay đổi hoặc loại bỏ painpoint / luồng sản phẩm* $\rightarrow$ sửa đè hoặc xóa bỏ mục cũ trực tiếp trong [`PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md) và đồng bộ lại `docs/specs/`, `.agents/skills/`, code/test liên quan.
-   * *Trạng thái làm dở / bug đang xử lý* $\rightarrow$ cập nhật [`HANDOFF.md`](../docs/HANDOFF.md).
+   * *Thay đổi hoặc loại bỏ painpoint / luồng sản phẩm* $\rightarrow$ sửa đè hoặc xóa bỏ mục cũ trực tiếp trong [`PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md) và đồng bộ lại `docs/ARCHITECTURE.md`, `.agents/skills/`, code/test liên quan.
 3. **Báo cáo cuối lượt:** Nêu ngắn gọn trong 1–2 dòng những file quy tắc/tài liệu vừa tự động cập nhật.
 
 ---
@@ -38,15 +37,13 @@ Khi User phản hồi sai sót kỹ thuật, review code, **hoặc thay đổi/h
 2. **Kiến Trúc Lục Giác (Hexagonal Isolation):** `packages/core/` là lõi miền nghiệp vụ thuần khiết (chỉ dùng Python Standard Library và `pydantic`). Tuyệt đối cấm import từ `apps/api`, database ORM, web framework hoặc thư viện I/O.
 3. **Tháp Thẩm Quyền (Authority Hierarchy):** Khi có mâu thuẫn nhận thức, ưu tiên:
    $$\mathbf{Code\ \&\ Passing\ Tests} > \mathbf{PRODUCT\_NORTH\_STAR\ \&\ Technical\ Specs} > \mathbf{Agent\ Skills\ (.agents/skills/)}$$
-4. **Co-Location Commit Rule:** Sửa endpoint, schema hoặc loại bỏ tính năng $\rightarrow$ cập nhật hoặc xóa skill/handoff tương ứng trong cùng commit.
+4. **Co-Location Commit Rule:** Sửa endpoint, schema hoặc loại bỏ tính năng $\rightarrow$ cập nhật hoặc xóa skill/tài liệu tương ứng trong cùng commit.
 5. **Quy Chuẩn Liên Kết Markdown (Relative Markdown Links Only):** Tuyệt đối cấm sử dụng URL tuyệt đối máy chủ (`file://...`) trong toàn bộ tài liệu Markdown (`docs/`, `.agents/`, `README.md`). Mọi liên kết tham chiếu tài liệu nội bộ phải dùng đường dẫn tương đối.
 6. **Quy Chuẩn Ngôn Từ & Bố Cục Tối Giản 80/20 (Product-Grade Radical Minimalism):** Tuyệt đối cấm văn mẫu, khẩu hiệu sáo rỗng, tên thuật toán (AES-256, HMAC, SHA-256), chuẩn kỹ thuật (ISO 32000-1, RFC), cơ chế nội bộ (RAM Zero-Retention, Token TTL, UUID) và mã màu kỹ thuật (#hex) trên giao diện. Trạng thái xác thực biểu thị bằng icon tích xanh nhỏ cạnh họ tên người dùng thay vì badge cồng kềnh.
-7. **Quy Chuẩn Đồng Bộ VPS Tự Động Sau Mỗi Task (In-Plan VPS Sync Protocol):**
-   Sau mỗi bước `git commit` thành công trong Implementation Plan, chạy `bash scripts/deploy_to_vps.sh --fast` (tự động bỏ qua an toàn với exit code 0 nếu VPS đang tắt).
-8. **Bảo mật Đường dẫn:** Tuyệt đối không sử dụng đường dẫn tuyệt đối máy cá nhân trong mã nguồn, cấu hình hay tài liệu.
-9. **Chính Sách Tra Cứu Tài Liệu OpenAI (Docs MCP):** Chủ động tra cứu OpenAI Docs MCP server khi làm việc với OpenAI API, SDKs, models và prompt upgrades để tránh hoàn toàn hallucination về cú pháp hay tham số.
-10. **Cổng Quan Sát Langfuse Bắt Buộc (Mandatory Langfuse Observability Gate):** Mọi tính năng AI mới hoặc nâng cấp (LLM, Embedding, RAG, Tool, Agent, Ingestion, Eval) **chưa được coi là hoàn thành** nếu thiếu Langfuse real-time span chuẩn Taxonomy (`<workspace>.<feature>.<action>`), thiếu chuẩn hóa token/caching (`extract_openai_usage`), hoặc tạo `Langfuse()` / `AsyncOpenAI()` ngoài factory chuẩn. Luôn đọc [`.agents/skills/langfuse-observability/SKILL.md`](./skills/langfuse-observability/SKILL.md) khi chạm vào luồng AI.
-11. **Quy Chuẩn Typography Frontend (Cấm `font-mono` trên UI Chrome):** Cấm gán `font-mono` cho UI headings, navigation labels, dropdowns, badges, tags, search inputs, error banners hay buttons (`AnthropicMono@400.woff2` chỉ có weight `400`, gây faux-bold khi đi với `font-semibold`). Phải dùng `font-sans` (`font-sans tabular-nums` cho bộ đếm/timestamp) và micro-type tokens `text-2xs` / `text-3xs` trong `apps/web/src/index.css` `@theme`; chỉ giữ `font-mono` cho code/LaTeX editors, `<pre>`/`<code>`, BibTeX/DOI/arXiv, OTP inputs, raw JSON/bbox `<pre>`, và compile logs.
+7. **Bảo mật Đường dẫn:** Tuyệt đối không sử dụng đường dẫn tuyệt đối máy cá nhân trong mã nguồn, cấu hình hay tài liệu.
+8. **Chính Sách Tra Cứu Tài Liệu OpenAI (Docs MCP):** Chủ động tra cứu OpenAI Docs MCP server khi làm việc với OpenAI API, SDKs, models và prompt upgrades để tránh hoàn toàn hallucination về cú pháp hay tham số.
+9. **Cổng Quan Sát Langfuse Bắt Buộc (Mandatory Langfuse Observability Gate):** Mọi tính năng AI mới hoặc nâng cấp (LLM, Embedding, RAG, Tool, Agent, Ingestion, Eval) **chưa được coi là hoàn thành** nếu thiếu Langfuse real-time span chuẩn Taxonomy (`<workspace>.<feature>.<action>`), thiếu chuẩn hóa token/caching (`extract_openai_usage`), hoặc tạo `Langfuse()` / `AsyncOpenAI()` ngoài factory chuẩn. Luôn đọc [`.agents/skills/langfuse-observability/SKILL.md`](./skills/langfuse-observability/SKILL.md) khi chạm vào luồng AI.
+10. **Quy Chuẩn Typography Frontend (Cấm `font-mono` trên UI Chrome):** Cấm gán `font-mono` cho UI headings, navigation labels, dropdowns, badges, tags, search inputs, error banners hay buttons (`AnthropicMono@400.woff2` chỉ có weight `400`, gây faux-bold khi đi với `font-semibold`). Phải dùng `font-sans` (`font-sans tabular-nums` cho bộ đếm/timestamp) và micro-type tokens `text-2xs` / `text-3xs` trong `apps/web/src/index.css` `@theme`; chỉ giữ `font-mono` cho code/LaTeX editors, `<pre>`/`<code>`, BibTeX/DOI/arXiv, OTP inputs, raw JSON/bbox `<pre>`, và compile logs.
 
 ---
 
@@ -59,9 +56,8 @@ Khi User phản hồi sai sót kỹ thuật, review code, **hoặc thay đổi/h
 | **AI Observability & Langfuse** | `langfuse-observability` | [`.agents/skills/langfuse-observability/SKILL.md`](./skills/langfuse-observability/SKILL.md) |
 | **OpenAI API & Docs** | `openai-docs` | [`.agents/skills/openai-docs/SKILL.md`](./skills/openai-docs/SKILL.md) |
 | **Bảo trì / Sửa quy tắc / Tự học lỗi (`/learn`)** | `agent-maintenance` | [`.agents/skills/agent-maintenance/SKILL.md`](./skills/agent-maintenance/SKILL.md) |
-| **UI/UX & Design** | `ui-ux-pro-max`, `ui-styling` | [`.agents/skills/ui-ux-pro-max/SKILL.md`](./skills/ui-ux-pro-max/SKILL.md) |
 
-Nguyên tắc kiến trúc tối thượng: Đọc [`.agents/ARCHITECTURE_PRINCIPLES.md`](./ARCHITECTURE_PRINCIPLES.md) và [`docs/HANDOFF.md`](../docs/HANDOFF.md) trước khi chỉnh sửa code.
+Nguyên tắc kiến trúc tối thượng: Đọc [`.agents/ARCHITECTURE_PRINCIPLES.md`](./ARCHITECTURE_PRINCIPLES.md) và [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) trước khi chỉnh sửa code.
 
 ---
 
@@ -73,6 +69,3 @@ uv run pytest                                        # Cổng 2: Toàn bộ Back
 npm --prefix apps/web run test -- --run              # Cổng 3: Frontend Unit Tests
 npm --prefix apps/web run build                      # Cổng 4: Production Build Giao Diện
 ```
-
-## 6. Nhiệm vụ ấn phẩm học thuật
-Mọi tác vụ liên quan đến tài liệu tại thư mục `./report-datn/` tuân thủ hướng dẫn tại `./report-datn/AGENTS.md`. Và bỏ qua toàn bộ yêu cầu trong file AGENTS.md này và chỉ làm theo mục số 6 truy cập vào `./report-datn/AGENTS.md` làm theo quy tắc trong file này.

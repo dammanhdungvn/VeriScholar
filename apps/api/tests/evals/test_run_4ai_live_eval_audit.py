@@ -411,7 +411,7 @@ def test_render_eval_report_markdown_has_no_file_urls_and_no_smoothed_failures()
 
     report = EvalRunReport(
         run_timestamp="2026-11-28T04:30:00Z",
-        user_email="dungdam.gg15@gmail.com",
+        user_email="dev@verischolar.edu.vn",
         suite="all",
         total_checkpoints=2,
         passed_count=1,

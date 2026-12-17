@@ -100,30 +100,12 @@ apps/api/evals/reports/
 
 .claude/
 
-# LaTeX build artifacts
-report-datn/*.aux
-report-datn/*.fls
-report-datn/*.fdb_latexmk
-report-datn/*.log
-report-datn/*.out
-report-datn/*.synctex.gz
-report-datn/*.toc
-report-datn/*.lot
-report-datn/*.lof
-report-datn/*.xdv
-report-datn/*.bbl
-report-datn/*.blg
-
-# Superpowers SDD workspace
+# Superpowers SDD & local scratch workspaces
 .superpowers/
 docs/superpowers/
 .archify/
+report-datn/
 
 # Git Worktrees
 .worktrees/
 worktrees/
-
-
-# Keep prebuilt zero-dependency runtime bundles for local agy-fast plugin across worktrees
-!.agents/plugins/agy-fast/dist/
-!.agents/plugins/agy-fast/dist/**

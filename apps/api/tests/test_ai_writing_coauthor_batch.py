@@ -13,12 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 TARGET_USER_ID = UUID("86e50ea5-fb9b-4aff-a1ae-319857e6c8a4")
-TARGET_EMAIL = "dungdam.gg15@gmail.com"
+TARGET_EMAIL = "dev@verischolar.edu.vn"
 
 
 @pytest.mark.asyncio
 async def test_ai_writing_coauthor_batch_drafts_in_db(db_session: AsyncSession):
-    """Verify that user dungdam.gg15@gmail.com owns >= 10 full academic drafts authored by AI."""
+    """Verify that user dev@verischolar.edu.vn owns >= 10 full academic drafts authored by AI."""
     # 1. Resolve user
     user = await db_session.get(UserModel, TARGET_USER_ID)
     if not user:

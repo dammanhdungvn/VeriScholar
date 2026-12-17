@@ -4,9 +4,17 @@
 .github
 .github/**
 
-# Agents & Teamwork
+# Local IDE, agent, and worktree state
 .agents
 .agents/**
+.claude
+.claude/**
+.superpowers
+.superpowers/**
+.worktrees
+.worktrees/**
+worktrees
+worktrees/**
 
 # Python virtual environments
 .venv

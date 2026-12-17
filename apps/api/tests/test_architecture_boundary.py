@@ -168,14 +168,17 @@ def test_agent_harness_integrity():
     assert "Locked Anti-Recurrence Registry" in maint_doc, (
         "agent-maintenance/SKILL.md must include Locked Anti-Recurrence Registry (/learn protocol)"
     )
+    for stale_ref in ("docs/PRD/", "docs/HANDOFF.md", "report-datn/", ".agents/hooks.json"):
+        assert stale_ref not in maint_doc, (
+            f"agent-maintenance/SKILL.md still references pruned artifact '{stale_ref}'"
+        )
+    assert "CLSILatexCompiler" in arch_content, (
+        ".agents/ARCHITECTURE_PRINCIPLES.md must reflect CLSILatexCompiler alongside E2B"
+    )
 
-    # 4b. Anti-Amnesia North Star, Handoff, Scoped Rules & Clean Skill Models check
+    # 4b. Anti-Amnesia North Star, Scoped Rules & Clean Skill Models check
     north_star = ROOT_DIR / "docs" / "PRODUCT_NORTH_STAR.md"
-    handoff = ROOT_DIR / "docs" / "HANDOFF.md"
-    hooks_json = ROOT_DIR / ".agents" / "hooks.json"
     assert north_star.exists(), "docs/PRODUCT_NORTH_STAR.md is missing"
-    assert handoff.exists(), "docs/HANDOFF.md is missing"
-    assert hooks_json.exists(), ".agents/hooks.json is missing"
 
     north_star_text = north_star.read_text(encoding="utf-8")
     for token in (
@@ -188,11 +191,6 @@ def test_agent_harness_integrity():
         "LatexCoauthorAgent",
     ):
         assert token in north_star_text, f"docs/PRODUCT_NORTH_STAR.md missing '{token}'"
-
-    handoff_lines = handoff.read_text(encoding="utf-8").splitlines()
-    assert len(handoff_lines) <= 80, (
-        f"docs/HANDOFF.md must stay concise (<= 80 lines, got {len(handoff_lines)})"
-    )
 
     for scoped_agents in (
         ROOT_DIR / "apps" / "api" / "AGENTS.md",
@@ -241,6 +239,9 @@ def test_no_absolute_file_urls_in_markdown():
 
     violations: list[str] = []
     for md_file in markdown_files:
+        rel_posix = md_file.relative_to(ROOT_DIR).as_posix()
+        if rel_posix.startswith(("docs/superpowers/", ".agents/teamwork/", ".agents/plugins/")):
+            continue
         try:
             lines = md_file.read_text(encoding="utf-8").splitlines()
         except UnicodeDecodeError:
@@ -266,13 +267,23 @@ def test_no_broken_relative_links_in_markdown():
         if sdir.exists():
             markdown_files.extend(sdir.rglob("*.md"))
     markdown_files.extend(ROOT_DIR.glob("*.md"))
+    for extra_md in (
+        ROOT_DIR / "apps" / "api" / "AGENTS.md",
+        ROOT_DIR / "apps" / "web" / "AGENTS.md",
+        ROOT_DIR / "apps" / "api" / "README.md",
+        ROOT_DIR / "apps" / "web" / "README.md",
+        ROOT_DIR / "scripts" / "README.md",
+    ):
+        if extra_md.is_file():
+            markdown_files.append(extra_md)
 
     link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
     violations: list[str] = []
 
     for md_file in markdown_files:
-        # Skip third-party installed plugins (e.g., .agents/plugins/agy-fast/README*.md)
-        if ".agents/plugins/" in md_file.relative_to(ROOT_DIR).as_posix():
+        rel_posix = md_file.relative_to(ROOT_DIR).as_posix()
+        # Skip gitignored local scratch directories (superpowers plans/specs, teamwork scratch)
+        if rel_posix.startswith(("docs/superpowers/", ".agents/teamwork/", ".agents/plugins/")):
             continue
         text = md_file.read_text(encoding="utf-8")
         text_no_code = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
@@ -290,71 +301,6 @@ def test_no_broken_relative_links_in_markdown():
                 )
 
     assert not violations, "Broken relative markdown links detected:\n" + "\n".join(violations)
-
-
-def test_prd_conciseness_and_structure_invariants():
-    """Prevents PRD bloat and scope creep by enforcing line limits and required BA sections."""
-    prd_dir = ROOT_DIR / "docs" / "PRD"
-    prd_files = sorted(prd_dir.glob("0*.md"))
-    assert len(prd_files) == 9, f"Expected 9 PRD files in docs/PRD/, found {len(prd_files)}"
-
-    violations: list[str] = []
-    for prd_file in prd_files:
-        text = prd_file.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        if not (120 <= len(lines) <= 210):
-            violations.append(
-                f"{prd_file.name}: line count {len(lines)} outside allowed [120, 210] range"
-            )
-        for sec in ("## 1.", "## 2.", "## 3.", "## 4."):
-            if sec not in text:
-                violations.append(f"{prd_file.name}: missing required section prefix '{sec}'")
-
-    assert not violations, "PRD structure or conciseness invariant violated:\n" + "\n".join(
-        violations
-    )
-
-    spec_09 = ROOT_DIR / "docs" / "specs" / "09-deployment-cicd-and-evaluation-spec.md"
-    assert spec_09.exists(), "docs/specs/09-deployment-cicd-and-evaluation-spec.md is missing"
-    spec_09_text = spec_09.read_text(encoding="utf-8")
-    for marker in (
-        "Azure Ubuntu",
-        "proxy_buffering off",
-        "Thực Nghiệm 1",
-        "Thực Nghiệm 2",
-        "Thực Nghiệm 3",
-    ):
-        assert marker in spec_09_text, f"Spec-09 missing required section marker: {marker}"
-
-
-def test_no_code_placeholders_in_superpowers_plans():
-    """Ensures implementation plans in docs/superpowers/plans/ do not contain standalone '...' placeholders."""
-    plans_dir = ROOT_DIR / "docs" / "superpowers" / "plans"
-    plan_files = sorted(plans_dir.glob("*.md"))
-    code_block_re = re.compile(r"```[a-zA-Z0-9_-]*\n(.*?)```", re.DOTALL)
-    violations: list[str] = []
-
-    for plan_file in plan_files:
-        text = plan_file.read_text(encoding="utf-8")
-        for block_idx, match in enumerate(code_block_re.finditer(text), 1):
-            for line in match.group(1).splitlines():
-                if line.strip() in ("...", "# TODO"):
-                    violations.append(
-                        f"{plan_file.relative_to(ROOT_DIR)} (code block #{block_idx}): contains placeholder '{line.strip()}'"
-                    )
-
-    assert not violations, "Placeholder lines found in superpowers plans:\n" + "\n".join(violations)
-
-
-def test_thesis_outline_mapping_integrity():
-    """Validates that docs/THESIS_OUTLINE_MAPPING.md exists and maps all 5 graduation thesis chapters."""
-    thesis_doc = ROOT_DIR / "docs" / "THESIS_OUTLINE_MAPPING.md"
-    assert thesis_doc.exists(), "docs/THESIS_OUTLINE_MAPPING.md is missing"
-    content = thesis_doc.read_text(encoding="utf-8")
-    for chapter in ("Chương 1", "Chương 2", "Chương 3", "Chương 4", "Chương 5"):
-        assert chapter in content, f"THESIS_OUTLINE_MAPPING.md is missing '{chapter}'"
-    assert "08-deployment-and-system-evaluation.md" in content
-    assert "09-deployment-cicd-and-evaluation-spec.md" in content
 
 
 def test_deployment_configs_and_nginx_sse_routes():
@@ -401,11 +347,14 @@ def test_deployment_configs_and_nginx_sse_routes():
 
 
 def test_mermaid_diagrams_are_human_centric_paper_grade():
-    """Enforces that Mermaid diagrams in docs/specs/ and docs/PRD/ are human-centric, paper-grade conceptual/UML diagrams without code filenames, HTML tags, or fake test-list boxes."""
-    spec_files = sorted((ROOT_DIR / "docs" / "specs").glob("0*.md"))
-    prd_files = sorted((ROOT_DIR / "docs" / "PRD").glob("0*.md"))
-    assert len(spec_files) == 10, f"Expected 10 spec files, found {len(spec_files)}"
-    assert len(prd_files) == 9, f"Expected 9 PRD files, found {len(prd_files)}"
+    """Enforces that Mermaid diagrams in living documentation remain clean, readable, and free of raw code extensions or HTML tags."""
+    doc_candidates = [
+        ROOT_DIR / "docs" / "ARCHITECTURE.md",
+        ROOT_DIR / "README.md",
+        ROOT_DIR / "README.vi.md",
+    ]
+    doc_files = [f for f in doc_candidates if f.exists()]
+    assert doc_files, "Expected living documentation files to exist"
 
     mermaid_re = re.compile(r"```mermaid\n(.*?)```", re.DOTALL)
     banned_tokens_in_mermaid = (
@@ -418,38 +367,28 @@ def test_mermaid_diagrams_are_human_centric_paper_grade():
         "<br/>",
         "<br>",
         "subgraph CoreTests",
-        "Tầng Core / Domain Tests",
-        "Test User Entity Creation",
-        "test_hexagonal_boundary_pure_domain",
     )
 
     violations: list[str] = []
-    sequence_diagram_count = 0
+    total_blocks = 0
 
-    for doc_file in [*spec_files, *prd_files]:
+    for doc_file in doc_files:
         text = doc_file.read_text(encoding="utf-8")
         blocks = mermaid_re.findall(text)
         rel_path = doc_file.relative_to(ROOT_DIR)
-        if not blocks:
-            violations.append(f"{rel_path}: must contain at least 1 ```mermaid diagram block")
-            continue
-
         for idx, block in enumerate(blocks, 1):
-            if "sequenceDiagram" in block:
-                sequence_diagram_count += 1
+            total_blocks += 1
             for token in banned_tokens_in_mermaid:
                 if token in block:
                     violations.append(
-                        f"{rel_path} (Mermaid block #{idx}): contains banned coder/clutter token '{token}'"
+                        f"{rel_path} (Mermaid block #{idx}): contains banned clutter token '{token}'"
                     )
 
-    if sequence_diagram_count < 6:
-        violations.append(
-            f"Expected at least 6 UML sequenceDiagram blocks across docs/specs/, found {sequence_diagram_count}"
-        )
-
-    assert not violations, (
-        "Mermaid diagrams violated human-centric paper-grade standards:\n" + "\n".join(violations)
+    assert total_blocks >= 2, (
+        f"Expected at least 2 Mermaid diagrams across living docs, found {total_blocks}"
+    )
+    assert not violations, "Mermaid diagrams violated clean documentation standards:\n" + "\n".join(
+        violations
     )
 
 

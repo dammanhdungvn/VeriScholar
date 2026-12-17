@@ -1,0 +1,121 @@
+name: Docker Images Build & GHCR Publish
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  REGISTRY: ghcr.io
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker-build-and-publish:
+    name: Build, Verify & Publish VeriScholar Images (GHCR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose Configurations
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
+          docker compose -f docker-compose.infra.yml config -q
+          docker compose -f docker-compose.prebuilt.yml config -q
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Determine Push Eligibility
+        id: publish_gate
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.repository }}" = "dammanhdungvn/VeriScholar" ]; then
+            echo "should_push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_push=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to GitHub Container Registry
+        if: steps.publish_gate.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract API Image Metadata
+        id: meta_api
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/verischolar-api
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Build (and Push) API Image with TeXLive + XeTeX
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.api
+          build-args: |
+            INSTALL_TEXLIVE=true
+          push: ${{ steps.publish_gate.outputs.should_push == 'true' }}
+          load: ${{ steps.publish_gate.outputs.should_push != 'true' }}
+          tags: ${{ steps.meta_api.outputs.tags }}
+          labels: ${{ steps.meta_api.outputs.labels }}
+          cache-from: type=gha,scope=ghcr-api
+          cache-to: type=gha,mode=max,scope=ghcr-api
+
+      - name: Smoke Test Local API Image (PR Check)
+        if: steps.publish_gate.outputs.should_push != 'true'
+        run: |
+          FIRST_TAG=$(echo "${{ steps.meta_api.outputs.tags }}" | head -n 1)
+          docker run --rm --entrypoint "" "$FIRST_TAG" sh -c '
+            set -e
+            uv run --no-dev python -c "import api; print(\"GHCR API image verified\")"
+            latexmk -v >/dev/null
+            pdflatex --version >/dev/null
+            xelatex --version >/dev/null
+            kpsewhich lmodern.sty fontspec.sty vietnam.sty
+          '
+
+      - name: Extract Web Image Metadata
+        id: meta_web
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/verischolar-web
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Build (and Push) Web Nginx Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.web
+          target: production
+          push: ${{ steps.publish_gate.outputs.should_push == 'true' }}
+          tags: ${{ steps.meta_web.outputs.tags }}
+          labels: ${{ steps.meta_web.outputs.labels }}
+          cache-from: type=gha,scope=ghcr-web
+          cache-to: type=gha,mode=max,scope=ghcr-web
