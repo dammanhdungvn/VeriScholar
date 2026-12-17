@@ -368,9 +368,11 @@ def test_mermaid_diagrams_are_human_centric_paper_grade():
                         f"{rel_path} (Mermaid block #{idx}): contains banned clutter token '{token}'"
                     )
 
-    assert total_blocks >= 2, f"Expected at least 2 Mermaid diagrams across living docs, found {total_blocks}"
-    assert not violations, (
-        "Mermaid diagrams violated clean documentation standards:\n" + "\n".join(violations)
+    assert total_blocks >= 2, (
+        f"Expected at least 2 Mermaid diagrams across living docs, found {total_blocks}"
+    )
+    assert not violations, "Mermaid diagrams violated clean documentation standards:\n" + "\n".join(
+        violations
     )
 
 

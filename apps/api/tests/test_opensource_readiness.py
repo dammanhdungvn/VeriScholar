@@ -185,7 +185,9 @@ def test_seed_bert_title_matches_landmark_seeder():
     seeder_code = (
         ROOT_DIR / "apps" / "api" / "src" / "api" / "services" / "landmark_papers_seeder.py"
     ).read_text(encoding="utf-8")
-    canonical_bert = "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+    canonical_bert = (
+        "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+    )
     assert canonical_bert in seeder_code
     assert canonical_bert in seed_code, (
         "scripts/dev/seed.py BERT title must match landmark_papers_seeder.py to prevent duplicate rows"
@@ -243,7 +245,16 @@ def test_docker_multimode_compose_and_dockerfile_configuration():
     if shutil.which("docker"):
         compose_checks = [
             ["docker", "compose", "config", "-q"],
-            ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.dev.yml", "config", "-q"],
+            [
+                "docker",
+                "compose",
+                "-f",
+                "docker-compose.yml",
+                "-f",
+                "docker-compose.dev.yml",
+                "config",
+                "-q",
+            ],
             ["docker", "compose", "-f", "docker-compose.infra.yml", "config", "-q"],
             ["docker", "compose", "-f", "docker-compose.prebuilt.yml", "config", "-q"],
         ]
