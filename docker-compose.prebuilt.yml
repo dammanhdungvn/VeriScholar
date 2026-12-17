@@ -1,0 +1,102 @@
+# ==============================================================================
+# VeriScholar — Zero-Build Prebuilt Images Docker Compose (GHCR)
+# Usage: docker compose -f docker-compose.prebuilt.yml up
+#        (or simply: make docker-prebuilt)
+# Pulls prebuilt images from GitHub Container Registry without local compilation.
+# ==============================================================================
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.6-pg18
+    container_name: ${POSTGRES_CONTAINER_NAME:-verischolar-postgres}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    shm_size: 256mb
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-verischolar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-verischolar}
+      POSTGRES_DB: ${POSTGRES_DB:-verischolar}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - verischolar-postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-verischolar} -d ${POSTGRES_DB:-verischolar}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - verischolar-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ${REDIS_CONTAINER_NAME:-verischolar-redis}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - verischolar-net
+
+  api:
+    image: ghcr.io/${VERISCHOLAR_IMAGE_OWNER:-dammanhdungvn}/verischolar-api:${VERISCHOLAR_TAG:-latest}
+    container_name: ${API_CONTAINER_NAME:-verischolar-api}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-verischolar}:${POSTGRES_PASSWORD:-verischolar}@postgres:5432/${POSTGRES_DB:-verischolar}
+      REDIS_URL: redis://redis:6379/0
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      AUTO_SEED_DEV_DATA: ${AUTO_SEED_DEV_DATA:-true}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:5173}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173"]}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      CAS_STORAGE_ROOT: /app/data/cas
+      STORAGE_DIR: /app/data/cas
+    volumes:
+      - verischolar-cas-data:/app/data/cas
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - verischolar-net
+
+  web:
+    image: ghcr.io/${VERISCHOLAR_IMAGE_OWNER:-dammanhdungvn}/verischolar-web:${VERISCHOLAR_TAG:-latest}
+    container_name: ${WEB_CONTAINER_NAME:-verischolar-web}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - verischolar-net
+
+volumes:
+  verischolar-postgres-data:
+    name: verischolar-postgres-data
+  verischolar-cas-data:
+    name: verischolar-cas-data
+
+networks:
+  verischolar-net:
+    name: verischolar-net
+    driver: bridge

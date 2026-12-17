@@ -142,22 +142,73 @@ def test_seed_script_uses_settings_storage_dir_and_start_script_supports_seed():
     assert "--seed" in res.stdout
 
 
-def test_docker_full_profile_and_dockerfile_api_configuration():
+def test_seed_bert_title_matches_landmark_seeder():
+    seed_code = (ROOT_DIR / "scripts" / "dev" / "seed.py").read_text(encoding="utf-8")
+    seeder_code = (
+        ROOT_DIR / "apps" / "api" / "src" / "api" / "services" / "landmark_papers_seeder.py"
+    ).read_text(encoding="utf-8")
+    canonical_bert = "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+    assert canonical_bert in seeder_code
+    assert canonical_bert in seed_code, (
+        "scripts/dev/seed.py BERT title must match landmark_papers_seeder.py to prevent duplicate rows"
+    )
+
+
+def test_docker_multimode_compose_and_dockerfile_configuration():
+    import os
+
+    entrypoint = ROOT_DIR / "deploy" / "entrypoint.sh"
+    assert entrypoint.is_file(), "deploy/entrypoint.sh is missing"
+    assert os.access(entrypoint, os.X_OK), "deploy/entrypoint.sh must be executable"
+    ep_text = entrypoint.read_text(encoding="utf-8")
+    assert "api.db.init_db" in ep_text
+    assert "scripts/dev/seed.py --if-empty --with-landmark" in ep_text
+
     df_api = (ROOT_DIR / "deploy" / "Dockerfile.api").read_text(encoding="utf-8")
     assert "ARG INSTALL_TEXLIVE=false" in df_api
+    assert "texlive-xetex" in df_api
+    assert "HEALTHCHECK" in df_api
+    assert "USER appuser" in df_api
+    assert 'ENTRYPOINT ["/app/deploy/entrypoint.sh"]' in df_api
     assert "/app/data/cas" in df_api
-    assert "COPY scripts ./scripts" in df_api
     assert "COPY data/papers ./data/papers" in df_api
 
+    df_web = (ROOT_DIR / "deploy" / "Dockerfile.web").read_text(encoding="utf-8")
+    assert "AS dev" in df_web
+    assert "AS builder" in df_web
+    assert "HEALTHCHECK" in df_web
+    assert "deploy/nginx/verischolar.conf" in df_web
+
     compose_txt = (ROOT_DIR / "docker-compose.yml").read_text(encoding="utf-8")
-    assert 'profiles: ["full"]' in compose_txt or "- full" in compose_txt
-    assert "INSTALL_TEXLIVE" in compose_txt
+    assert 'profiles: ["full"]' not in compose_txt
+    assert "required: false" in compose_txt
+    assert "INSTALL_TEXLIVE: ${INSTALL_TEXLIVE:-true}" in compose_txt
     assert "verischolar-cas-data:/app/data/cas" in compose_txt
+    assert "service_healthy" in compose_txt
+
+    for rel in (
+        "docker-compose.dev.yml",
+        "docker-compose.infra.yml",
+        "docker-compose.prebuilt.yml",
+        ".github/workflows/docker.yml",
+    ):
+        assert (ROOT_DIR / rel).is_file(), f"Missing multi-mode Docker file: {rel}"
+
+    docker_wf = (ROOT_DIR / ".github" / "workflows" / "docker.yml").read_text(encoding="utf-8")
+    assert "ghcr.io" in docker_wf
+    assert "INSTALL_TEXLIVE=true" in docker_wf
+    assert "packages: write" in docker_wf
+
+    vite_cfg = (ROOT_DIR / "apps" / "web" / "vite.config.ts").read_text(encoding="utf-8")
+    assert "VITE_API_PROXY_TARGET" in vite_cfg
 
     if shutil.which("docker"):
-        res = subprocess.run(
-            ["docker", "compose", "--profile", "full", "config", "-q"],
-            capture_output=True,
-            text=True,
-        )
-        assert res.returncode == 0, f"docker compose --profile full config failed: {res.stderr}"
+        compose_checks = [
+            ["docker", "compose", "config", "-q"],
+            ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.dev.yml", "config", "-q"],
+            ["docker", "compose", "-f", "docker-compose.infra.yml", "config", "-q"],
+            ["docker", "compose", "-f", "docker-compose.prebuilt.yml", "config", "-q"],
+        ]
+        for cmd in compose_checks:
+            res = subprocess.run(cmd, cwd=ROOT_DIR, capture_output=True, text=True)
+            assert res.returncode == 0, f"{' '.join(cmd)} failed: {res.stderr}"

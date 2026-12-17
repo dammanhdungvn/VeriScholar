@@ -1,7 +1,15 @@
+# ==============================================================================
+# VeriScholar — Default Full-Stack Docker Compose
+# Usage: docker compose up --build
+# Runs PostgreSQL 18 (pgvector), Redis 7, FastAPI API (with offline TeXLive +
+# XeTeX and automatic landmark + Knowledge Graph seeding), and React 19 Web UI.
+# Works on a fresh clone with zero .env configuration (defaults to mock LLM;
+# configure .env or in-app BYOK to connect OpenAI / Azure / Exa / Langfuse).
+# ==============================================================================
 services:
   postgres:
     image: pgvector/pgvector:0.8.6-pg18
-    container_name: ${POSTGRES_CONTAINER_NAME:-verischolar-postgres-dev}
+    container_name: ${POSTGRES_CONTAINER_NAME:-verischolar-postgres}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
@@ -20,7 +28,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-verischolar} -d ${POSTGRES_DB:-verischolar}"
+          "pg_isready -U ${POSTGRES_USER:-verischolar} -d ${POSTGRES_DB:-verischolar}",
         ]
       interval: 5s
       timeout: 5s
@@ -33,7 +41,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: ${REDIS_CONTAINER_NAME:-verischolar-redis-dev}
+    container_name: ${REDIS_CONTAINER_NAME:-verischolar-redis}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
@@ -46,31 +54,30 @@ services:
       - verischolar-net
 
   api:
-    profiles: ["full"]
     build:
       context: .
       dockerfile: deploy/Dockerfile.api
       args:
-        INSTALL_TEXLIVE: "true"
-    container_name: ${API_CONTAINER_NAME:-verischolar-api-dev}
+        INSTALL_TEXLIVE: ${INSTALL_TEXLIVE:-true}
+    container_name: ${API_CONTAINER_NAME:-verischolar-api}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-verischolar}:${POSTGRES_PASSWORD:-verischolar}@postgres:5432/${POSTGRES_DB:-verischolar}
       REDIS_URL: redis://redis:6379/0
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      AUTO_SEED_DEV_DATA: "true"
+      AUTO_SEED_DEV_DATA: ${AUTO_SEED_DEV_DATA:-true}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:5173}
-      CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
-      ENVIRONMENT: development
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173"]}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       CAS_STORAGE_ROOT: /app/data/cas
       STORAGE_DIR: /app/data/cas
     volumes:
       - verischolar-cas-data:/app/data/cas
-    command: >-
-      sh -c "uv run python -m api.db.init_db && ([ \"$$AUTO_SEED_DEV_DATA\" = \"true\" ] && uv run --no-dev python scripts/dev/seed.py --if-empty || true) && uv run --no-dev uvicorn api:app --host 0.0.0.0 --port 8000 --workers 2"
     depends_on:
       postgres:
         condition: service_healthy
@@ -80,16 +87,17 @@ services:
       - verischolar-net
 
   web:
-    profiles: ["full"]
     build:
       context: .
       dockerfile: deploy/Dockerfile.web
-    container_name: ${WEB_CONTAINER_NAME:-verischolar-web-dev}
+      target: production
+    container_name: ${WEB_CONTAINER_NAME:-verischolar-web}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5173:80"
+      - "127.0.0.1:${WEB_PORT:-5173}:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     networks:
       - verischolar-net
 

@@ -1,0 +1,57 @@
+# ==============================================================================
+# VeriScholar — Docker Hot-Reload Development Override
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+#        (or simply: make docker-dev)
+# Mounts local backend & frontend source trees with uvicorn --reload and Vite
+# dev server so contributors can develop without installing Python or Node locally.
+# ==============================================================================
+services:
+  api:
+    environment:
+      UVICORN_WORKERS: "1"
+      LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
+    volumes:
+      - verischolar-cas-data:/app/data/cas
+      - ./apps/api/src:/app/apps/api/src
+      - ./packages/core/src:/app/packages/core/src
+      - ./scripts/dev:/app/scripts/dev
+    command:
+      [
+        "uv",
+        "run",
+        "--no-dev",
+        "uvicorn",
+        "api:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--reload",
+        "--reload-dir",
+        "/app/apps/api/src",
+        "--reload-dir",
+        "/app/packages/core/src",
+      ]
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+      target: dev
+    ports: !override
+      - "127.0.0.1:${WEB_PORT:-5173}:5173"
+    environment:
+      VITE_API_PROXY_TARGET: http://api:8000
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./apps/web:/app
+      - verischolar-web-node-modules:/app/node_modules
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5173/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  verischolar-web-node-modules:
+    name: verischolar-web-node-modules
