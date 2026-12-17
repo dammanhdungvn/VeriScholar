@@ -1,6 +1,6 @@
-# VeriScholar MVP — Database Entity-Relationship Diagram (ERD)
+# VeriScholar — Database Entity-Relationship Diagram (ERD)
 
-Tài liệu đặc tả kiến trúc cơ sở dữ liệu quan hệ (PostgreSQL 16 + pgvector) và toàn bộ 20 thực thể (bảng) trong hệ sinh thái **VeriScholar**.
+Relational database architecture specification (**PostgreSQL 18 + `pgvector` HNSW 1536d**) covering the core entities across Identity/BYOK, CAS Paper Library, Deep Reading Sessions, 4-Entity Knowledge Graph, Study Notes, and LaTeX Writing Studio in **VeriScholar** (see `apps/api/src/api/db/models/` for exact SQLAlchemy 2.0 definitions).
 
 ---
 

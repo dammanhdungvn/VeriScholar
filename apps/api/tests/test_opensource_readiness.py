@@ -8,10 +8,24 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 
 def test_oss_community_governance_files_and_metadata_exist():
     required_files = [
+        "README.md",
+        "README.vi.md",
+        "CHANGELOG.md",
         "CONTRIBUTING.md",
         "CODE_OF_CONDUCT.md",
         "SECURITY.md",
         "docs/ARCHITECTURE.md",
+        "docs/DATABASE_ERD.md",
+        "docs/PRODUCT_NORTH_STAR.md",
+        "docs/README.md",
+        "docs/assets/dashboard.png",
+        "docs/assets/paper-discovery.png",
+        "docs/assets/deep-reading.png",
+        "docs/assets/knowledge-graph.png",
+        "docs/assets/my-library.png",
+        "docs/assets/writing-studio.png",
+        "docs/assets/byok-settings.png",
+        "docs/assets/langfuse-tracing.png",
         ".github/PULL_REQUEST_TEMPLATE.md",
         ".github/ISSUE_TEMPLATE/bug_report.yml",
         ".github/ISSUE_TEMPLATE/feature_request.yml",
@@ -25,11 +39,35 @@ def test_oss_community_governance_files_and_metadata_exist():
     assert "verify.sh" in pkg["scripts"]["test"]
     assert "seed.py" in pkg["scripts"]["seed"]
 
-    readme_text = (ROOT_DIR / "README.md").read_text(encoding="utf-8")
-    assert "CONTRIBUTING.md" in readme_text
-    assert "SECURITY.md" in readme_text
-    assert "docs/ARCHITECTURE.md" in readme_text
-    assert "apps/api/.env.example" not in readme_text
+    readme_en = (ROOT_DIR / "README.md").read_text(encoding="utf-8")
+    for required in (
+        "README.vi.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "CHANGELOG.md",
+        "docs/ARCHITECTURE.md",
+        "docs/assets/deep-reading.png",
+        "docs/assets/knowledge-graph.png",
+        "docs/assets/writing-studio.png",
+        "docker compose up --build",
+        "docker-compose.prebuilt.yml",
+        "docker-compose.dev.yml",
+    ):
+        assert required in readme_en, f"README.md missing expected content '{required}'"
+    for stale in ("apps/api/.env.example", "BGE-M3", "--profile full", "report-datn/"):
+        assert stale not in readme_en, f"README.md still contains stale reference '{stale}'"
+
+    readme_vi = (ROOT_DIR / "README.vi.md").read_text(encoding="utf-8")
+    for required in (
+        "README.md",
+        "docs/assets/deep-reading.png",
+        "docs/assets/knowledge-graph.png",
+        "docs/assets/writing-studio.png",
+        "docker compose up --build",
+        "docker-compose.prebuilt.yml",
+        "docker-compose.dev.yml",
+    ):
+        assert required in readme_vi, f"README.vi.md missing expected content '{required}'"
 
 
 def test_oss_hygiene_no_personal_defaults_in_configs_or_templates():
