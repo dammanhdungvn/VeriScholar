@@ -1,0 +1,298 @@
+% ==============================================================================
+% CONFIGURATION PREAMBLE: BÁO CÁO ĐỒ ÁN TỐT NGHIỆP VERISCHOLAR
+% Tuân thủ 100% quy chuẩn Huong-dan-viet-DATN.md (HUMG)
+% ==============================================================================
+
+% 1. Thiết lập khổ giấy và căn lề trang chuẩn xác (HUMG: 2.5 - 2.5 - 3.5 - 2.5 cm)
+\usepackage[
+    a4paper,
+    top=2.5cm,
+    bottom=2.5cm,
+    left=3.5cm,
+    right=2.5cm,
+    headheight=20pt
+]{geometry}
+
+% 2. Chuẩn hóa cỡ chữ 13pt (Word standard) và dãn dòng 1.5 lines
+\usepackage[fontsize=13pt]{scrextend}
+\usepackage{setspace}
+\setstretch{1.45}
+\renewcommand{\onehalfspacing}{\setstretch{1.45}}
+
+% Thụt lề đầu dòng đoạn văn 1.0cm và khoảng cách đoạn văn chuẩn học thuật (Before = After = 0pt)
+\setlength{\parindent}{1.0cm}
+\usepackage{indentfirst}
+\setlength{\parskip}{0pt}
+\emergencystretch=2.5em
+
+% Chú thích chân trang (Footnote) đúng cỡ 10pt
+\renewcommand{\footnotesize}{\fontsize{10}{13}\selectfont}
+
+% Thiết lập thông số float cho phép bố cục chặt chẽ
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\bottomfraction}{0.88}
+\renewcommand{\textfraction}{0.12}
+\renewcommand{\floatpagefraction}{0.75}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+
+% 3. Phông chữ XeLaTeX hỗ trợ tiếng Việt Unicode bản địa: 100% Times New Roman chuẩn
+\usepackage{fontspec}
+\setmainfont{Times New Roman}[
+    Path = fonts/,
+    Extension = .ttf,
+    UprightFont = times,
+    BoldFont = timesbd,
+    ItalicFont = timesi,
+    BoldItalicFont = timesbi
+]
+\setsansfont{Times New Roman}[
+    Path = fonts/,
+    Extension = .ttf,
+    UprightFont = times,
+    BoldFont = timesbd,
+    ItalicFont = timesi,
+    BoldItalicFont = timesbi
+]
+\setmonofont{Times New Roman}[
+    Path = fonts/,
+    Extension = .ttf,
+    UprightFont = times,
+    BoldFont = timesbd,
+    ItalicFont = timesi,
+    BoldItalicFont = timesbi
+]
+\renewcommand{\ttdefault}{\rmdefault}
+\usepackage[provide=*,vietnamese]{babel}
+\addto\captionsvietnamese{%
+    \renewcommand{\contentsname}{MỤC LỤC}%
+    \renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}%
+    \renewcommand{\listfigurename}{DANH MỤC HÌNH ẢNH}%
+    \renewcommand{\bibname}{TÀI LIỆU THAM KHẢO}%
+}
+
+% 4. Các gói toán học, bảng biểu và đồ họa
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, calc, backgrounds}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{xltabular}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{enumitem}
+% Chuẩn Word: Before = 0pt, After = 0pt cho danh sách liệt kê, triệt tiêu cách dòng thừa
+\setlist{nosep, topsep=0pt, partopsep=0pt, parsep=0pt, itemsep=0pt, leftmargin=*}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{needspace}
+
+% 5. Cấu hình tiêu đề bảng biểu và hình ảnh (Chuẩn Word: Bảng ở TRÊN, Hình ở DƯỚI, Cỡ chữ 13pt)
+\usepackage{caption}
+\DeclareCaptionFont{size13}{\fontsize{13pt}{17pt}\selectfont}
+\captionsetup[table]{
+    position=top,
+    font=size13,
+    labelfont=bf,
+    textfont=it,
+    skip=6pt,
+    name={Bảng}
+}
+\captionsetup[figure]{
+    position=bottom,
+    font=size13,
+    labelfont=bf,
+    textfont=it,
+    skip=6pt,
+    name={Hình}
+}
+
+% Quy chuẩn đánh số Bảng và Hình dùng dấu gạch nối (Chương-Số: 3-1, 3-2)
+\renewcommand{\thetable}{\thechapter-\arabic{table}}
+\renewcommand{\thefigure}{\thechapter-\arabic{figure}}
+
+% 6. Cấu hình tiêu đề chân trang (Footer) và đầu trang (Header) chuẩn HUMG
+% Bỏ toàn bộ header và footer thông tin, chỉ giữ số trang không in nghiêng ở góc dưới bên phải
+\usepackage{fancyhdr}
+
+\newcommand{\setupdatnheaders}{%
+    \fancyhf{}%
+    \fancyfoot[R]{\fontsize{10}{12}\selectfont\normalfont\upshape\thepage}%
+    \renewcommand{\headrulewidth}{0pt}%
+    \renewcommand{\footrulewidth}{0pt}%
+    \renewcommand{\headrule}{}%
+    \renewcommand{\footrule}{}%
+}
+
+\pagestyle{fancy}
+\setupdatnheaders
+
+% Áp dụng phong cách chuẩn cho trang mở đầu chương / plain và fancy
+\fancypagestyle{fancy}{%
+    \setupdatnheaders
+}
+
+\fancypagestyle{plain}{%
+    \setupdatnheaders
+}
+
+% Phong cách trang dành cho hồ sơ hành chính đầu khóa (Phiếu giao đề tài, Đề cương, Lời cảm ơn)
+% Đánh số trang La Mã thường (i, ii, iii...), không in nghiêng, không viết hoa, không in đậm, góc dưới phải
+\fancypagestyle{adminform}{%
+    \fancyhf{}%
+    \renewcommand{\headrulewidth}{0pt}%
+    \renewcommand{\footrulewidth}{0pt}%
+    \renewcommand{\headrule}{}%
+    \renewcommand{\footrule}{}%
+    \fancyfoot[R]{\fontsize{13pt}{17pt}\selectfont\rmfamily\upshape\mdseries\thepage}%
+}
+
+% 7. Định dạng Mục lục chuẩn xác theo góp ý GVHD
+\usepackage[titles]{tocloft}
+
+% Dấu chấm dẫn trang (leader dots) dày mịn, mật độ cao chuẩn MS Word
+\renewcommand{\cftdotfill}[1]{\leaders\hbox to 0.33em{\hss.\hss}\hfill}
+\renewcommand{\cftchapleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cftsubsecleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cftsubsubsecleader}{\cftdotfill{\cftdotsep}}
+
+% Tiền tố "CHƯƠNG " cho các chương có đánh số (dấu hai chấm sau số chương chuẩn 100% Hieu.pdf)
+\renewcommand{\cftchappresnum}{CHƯƠNG }
+\renewcommand{\cftchapaftersnum}{:\ }
+\newlength{\cftchaplen}
+\settowidth{\cftchaplen}{\normalfont CHƯƠNG 1:\ }
+\setlength{\cftchapnumwidth}{\cftchaplen}
+\cftsetindents{chapter}{0pt}{\cftchaplen}
+
+% Bỏ dấu chấm sau số thứ tự section và subsection trong Mục lục (2.1 thay vì 2.1.)
+\renewcommand{\cftsecaftersnum}{}
+\newlength{\cftseclen}
+\settowidth{\cftseclen}{1.1\ }
+\cftsetindents{section}{0.65cm}{\cftseclen}
+
+\renewcommand{\cftsubsecaftersnum}{}
+\newlength{\cftsubseclen}
+\settowidth{\cftsubseclen}{2.1.1\ }
+\cftsetindents{subsection}{1.3cm}{\cftsubseclen}
+
+\renewcommand{\cftsubsubsecaftersnum}{}
+\newlength{\cftsubsubseclen}
+\settowidth{\cftsubsubseclen}{4.2.1.1\ }
+\cftsetindents{subsubsection}{1.95cm}{\cftsubsubseclen}
+
+% Khoảng cách đều đặn, không nhảy dòng quá xa giữa các chương (chuẩn 3 trang mục lục)
+\setlength{\cftbeforechapskip}{1.5pt}
+\setlength{\cftbeforesecskip}{0.8pt}
+\setlength{\cftbeforesubsecskip}{0.4pt}
+\setlength{\cftbeforesubsubsecskip}{0.4pt}
+
+% Phông chữ trong mục lục: Toàn bộ dùng nét thường (Regular/Normalfont), không in đậm chuẩn 100% Hieu.pdf
+\renewcommand{\cftchapfont}{\normalfont}
+\renewcommand{\cftchappagefont}{\normalfont}
+\renewcommand{\cftsecfont}{\normalfont}
+\renewcommand{\cftsecpagefont}{\normalfont}
+\renewcommand{\cftsubsecfont}{\normalfont}
+\renewcommand{\cftsubsecpagefont}{\normalfont}
+\renewcommand{\cftsubsubsecfont}{\normalfont}
+\renewcommand{\cftsubsubsecpagefont}{\normalfont}
+
+% --- Cấu hình Danh mục Bảng biểu (LoT): Chữ Bảng và STT không in đậm, bỏ dấu hai chấm ---
+\renewcommand{\cfttabpresnum}{Bảng~}
+\renewcommand{\cfttabaftersnum}{\ }
+\newlength{\cfttablen}
+\settowidth{\cfttablen}{Bảng~A-99\enspace}
+\setlength{\cfttabnumwidth}{\cfttablen}
+\cftsetindents{table}{0pt}{\cfttablen}
+\renewcommand{\cfttableader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftbeforetabskip}{1.0pt}
+
+% --- Cấu hình Danh mục Hình ảnh (LoF): Chữ Hình và STT không in đậm, bỏ dấu hai chấm ---
+\renewcommand{\cftfigpresnum}{Hình~}
+\renewcommand{\cftfigaftersnum}{\ }
+\newlength{\cftfiglen}
+\settowidth{\cftfiglen}{Hình~9-99\enspace}
+\setlength{\cftfignumwidth}{\cftfiglen}
+\cftsetindents{figure}{0pt}{\cftfiglen}
+\renewcommand{\cftfigleader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftbeforefigskip}{1.0pt}
+
+% 7. Phân cấp đề mục và độ sâu mục lục (Mục lục tối đa 3 cấp: Chapter, Section, Subsection)
+\usepackage{titlesec}
+\setcounter{secnumdepth}{4}
+\setcounter{tocdepth}{2}
+
+% Định dạng tiêu đề chương chuẩn 14pt in hoa đậm căn giữa
+% Dạng block: CHƯƠNG X: TÊN CHƯƠNG (chương có số) hoặc TÊN CHƯƠNG (chương không số)
+\titleformat{\chapter}[block]
+  {\fontsize{14}{18}\selectfont\bfseries\centering}
+  {\MakeUppercase{\chaptertitlename}\ \thechapter:\ }
+  {0pt}
+  {\MakeUppercase}
+\titlespacing*{\chapter}{0pt}{-10pt}{18pt}
+
+% Mục cấp 1 (1.1, 2.1...): 13pt Đậm, căn trái, Before=0pt, After=0pt chuẩn Word
+\titleformat{\section}
+  {\fontsize{13}{17}\selectfont\bfseries}
+  {\thesection}{0.75em}{}
+\titlespacing*{\section}{0pt}{0pt}{0.1pt}
+
+% Tiểu mục cấp 2 (1.1.1, 2.1.1...): 13pt Đậm nghiêng, căn trái, Before=0pt, After=0pt chuẩn Word
+\titleformat{\subsection}
+  {\fontsize{13}{17}\selectfont\bfseries\itshape}
+  {\thesubsection}{0.75em}{}
+\titlespacing*{\subsection}{0pt}{0pt}{0.1pt}
+
+% Tiểu mục cấp 3 (1.1.1.1, 2.1.1.1...): 13pt Nghiêng, căn trái, Before=0pt, After=0pt chuẩn Word
+\titleformat{\subsubsection}
+  {\fontsize{13}{17}\selectfont\itshape}
+  {\thesubsubsection}{0.75em}{}
+\titlespacing*{\subsubsection}{0pt}{0pt}{0.1pt}
+
+% Đoạn văn có tiêu đề (\paragraph): 13pt Đậm inline
+\titleformat{\paragraph}[runin]
+  {\fontsize{13}{17}\selectfont\bfseries}
+  {\theparagraph}{0.5em}{}[:]
+\titlespacing*{\paragraph}{0pt}{0pt}{0.75em}
+
+% 8. Liên kết siêu văn bản PDF học thuật & Phân cấp PDF Bookmarks Outline
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=blue,
+    urlcolor=blue,
+    bookmarks=true,
+    bookmarksnumbered=true,
+    bookmarksopen=true,
+    bookmarksopenlevel=1,
+    pdfencoding=auto,
+    unicode=true,
+    pdfauthor={Đàm Mạnh Dũng},
+    pdftitle={Xây dựng nền tảng AI hỗ trợ nghiên cứu và viết bài báo khoa học tại VinUni dựa trên Agentic RAG, truy xuất tri thức học thuật và kiểm chứng trích dẫn}
+}
+
+% Gói bookmark cao cấp giúp tạo cây Outline phân cấp chuẩn xác
+\usepackage{bookmark}
+\bookmarksetup{
+    numbered=true,
+    open=true,
+    openlevel=1,
+    depth=4
+}
+
+% Định dạng số thứ tự chuẩn trên PDF Outline (Bookmarks):
+% - Cấp 0 (Chapter có số): "CHƯƠNG X " (không dấu hai chấm)
+% - Cấp con (Section, Subsection...): "X.Y ", "X.Y.Z " (không dấu chấm)
+\makeatletter
+\renewcommand{\Hy@numberline}[1]{%
+  \ifnum\BKM@level=0
+    CHƯƠNG #1\ %
+  \else
+    #1\ %
+  \fi
+}
+\makeatother

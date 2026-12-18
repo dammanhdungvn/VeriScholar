@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Complete RAG Architecture — Indexing, Vector Database, Retrieval & Generation",
+    "locale": "en",
+    "output": "slides-datn/archify-interactive/02-rag-architecture.html",
+    "feedback_links": false,
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "external": { "label": "PDF Source & Scholar" },
+        "messagebus": { "label": "Chunking & Embedding Pipeline" },
+        "database": { "label": "Vector Database (pgvector + BM25)" },
+        "backend": { "label": "LLM Generation (GPT-6)" },
+        "frontend": { "label": "Grounded Answer + [Cite:N]" }
+      }
+    }
+  },
+  "components": [
+    { "id": "pdf", "type": "external", "label": "Academic PDF", "sublabel": "Source Document", "pos": [40, 68], "size": [148, 58] },
+    { "id": "splitter", "type": "messagebus", "label": "Loader & Splitter", "sublabel": "Chunking + Overlap", "pos": [250, 68], "size": [168, 58], "tag": "Indexing" },
+    { "id": "chunks", "type": "messagebus", "label": "Text Chunks", "sublabel": "Chunk 1..N + Bbox", "pos": [480, 68], "size": [164, 58] },
+    { "id": "embed_doc", "type": "messagebus", "label": "Embedding Model", "sublabel": "1536d Vector + BM25", "pos": [706, 68], "size": [174, 58] },
+    { "id": "vectordb", "type": "database", "label": "Vector Database", "sublabel": "pgvector + BM25", "pos": [952, 146], "size": [182, 82], "emphasis": true },
+
+    { "id": "user", "type": "external", "label": "User", "sublabel": "Researcher", "pos": [40, 266], "size": [126, 58] },
+    { "id": "query", "type": "external", "label": "Query", "sublabel": "User Question", "pos": [230, 224], "size": [146, 56], "tag": "Retrieval" },
+    { "id": "embed_q", "type": "messagebus", "label": "Embedding Model", "sublabel": "Encode Query", "pos": [442, 224], "size": [168, 56] },
+    { "id": "q_vec", "type": "messagebus", "label": "Query Embedding", "sublabel": "Vector + Tokens", "pos": [676, 224], "size": [172, 56] },
+    { "id": "llm", "type": "backend", "label": "LLM (GPT-6)", "sublabel": "Query + Top-k Context", "pos": [442, 336], "size": [184, 62], "emphasis": true },
+    { "id": "answer", "type": "frontend", "label": "Grounded Answer", "sublabel": "Response + [Cite:N]", "pos": [210, 336], "size": [176, 62] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Phase 1 — Indexing (PDF → Chunks → Embeddings → Vector DB)", "wraps": ["splitter", "chunks", "embed_doc"] },
+    { "kind": "security-group", "label": "Phase 2 — Retrieval and Generation (Query → Similarity Search → Top-k → LLM)", "wraps": ["query", "embed_q", "q_vec", "llm", "answer"] }
+  ],
+  "connections": [
+    { "id": "r1", "from": "pdf", "to": "splitter", "label": "load" },
+    { "id": "r2", "from": "splitter", "to": "chunks", "label": "split", "variant": "emphasis" },
+    { "id": "r3", "from": "chunks", "to": "embed_doc", "label": "chunks", "variant": "emphasis" },
+    { "id": "r4", "from": "embed_doc", "to": "vectordb", "label": "embeddings", "variant": "emphasis" },
+    { "id": "r5", "from": "user", "to": "query", "label": "ask" },
+    { "id": "r6", "from": "query", "to": "embed_q", "label": "text", "variant": "emphasis" },
+    { "id": "r7", "from": "embed_q", "to": "q_vec", "label": "encode" },
+    { "id": "r8", "from": "q_vec", "to": "vectordb", "label": "similarity search", "variant": "emphasis" },
+    { "id": "r9", "from": "vectordb", "to": "llm", "label": "top-k matches", "fromSide": "bottom", "toSide": "right", "variant": "emphasis" },
+    { "id": "r10", "from": "query", "to": "llm", "label": "prompt", "fromSide": "bottom", "toSide": "top" },
+    { "id": "r11", "from": "llm", "to": "answer", "label": "generate", "variant": "emphasis" },
+    { "id": "r12", "from": "answer", "to": "user", "label": "deliver" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Indexing Pipeline",
+      "items": [
+        "PDF → Document Loader & Text Splitter → Text Chunks → Embedding Generation Model → Vector Database",
+        "Preserves overlapping context and 2D PDF coordinates for every chunk"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Retrieval & Generation Pipeline",
+      "items": [
+        "User Query → Embedding Model → Query Embedding → Similarity Search → Top-k matches",
+        "LLM combines Query + Top-k matches to synthesize a grounded answer with citations"
+      ]
+    }
+  ]
+}

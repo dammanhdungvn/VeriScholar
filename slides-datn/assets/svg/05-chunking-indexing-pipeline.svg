@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 540" width="1560" height="540">
+  
+  <defs>
+    <style>
+      .t-h { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; fill: #0F172A; }
+      .t-b { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; fill: #1E293B; }
+      .t-s { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 500; fill: #475569; }
+      .t-code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; fill: #0F172A; }
+      .t-tag { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: 0.04em; }
+      .box { fill: #F1F5F9; stroke: #475569; stroke-width: 2.6; rx: 6; }
+      .box-core { fill: #F9D6D5; stroke: #475569; stroke-width: 3; rx: 6; }
+      .box-blue { fill: #EFF6FF; stroke: #2563EB; stroke-width: 2.6; rx: 6; }
+      .box-teal { fill: #F0FDFA; stroke: #0D9488; stroke-width: 2.6; rx: 6; }
+      .box-amber { fill: #FFFBEB; stroke: #D97706; stroke-width: 2.6; rx: 6; }
+      .box-green { fill: #ECFDF5; stroke: #059669; stroke-width: 2.8; rx: 6; }
+      .line-solid { stroke: #475569; stroke-width: 3.2; fill: none; }
+      .line-dash { stroke: #94A3B8; stroke-width: 2.8; stroke-dasharray: 9 7; fill: none; }
+      .line-blue { stroke: #2563EB; stroke-width: 3.4; fill: none; }
+      .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
+      .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
+    </style>
+    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#94A3B8"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <rect width="1560" height="540" rx="14" fill="#FFFFFF"/>
+
+  <!-- PDF Icon -->
+  <g transform="translate(46, 206)">
+    <path d="M 10 0 L 70 0 L 98 28 L 98 116 L 10 116 Z" fill="#F1F5F9" stroke="#64748B" stroke-width="2.2"/>
+    <path d="M 70 0 L 70 28 L 98 28 Z" fill="#CBD5E1" stroke="#64748B" stroke-width="2"/>
+    <rect x="0" y="46" width="88" height="36" rx="5" fill="#DC2626"/>
+    <text x="44" y="72" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="21" fill="#FFFFFF">PDF</text>
+    <text x="54" y="146" text-anchor="middle" class="t-b" font-size="20">Papers</text>
+  </g>
+  <line x1="152" y1="264" x2="216" y2="264" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <!-- Loader & Splitter -->
+  <rect x="228" y="198" width="236" height="132" rx="10" fill="#F8FAFC" stroke="#1E293B" stroke-width="2.2"/>
+  <text data-node-label="" x="346" y="246" text-anchor="middle" class="t-h" font-size="23">Text Splitter</text>
+  <text x="346" y="278" text-anchor="middle" class="t-s" font-size="19">Sliding Window</text>
+  <text x="346" y="306" text-anchor="middle" class="t-b" font-size="18" fill="#0D9488">512 tok + 64 overlap</text>
+
+  <!-- Fan-out to 3 Overlapping Chunk Cards -->
+  <path d="M 464 264 L 508 264 L 508 134 L 548 134" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="464" y1="264" x2="548" y2="264" class="line-solid" marker-end="url(#arr-dark)"/>
+  <path d="M 464 264 L 508 264 L 508 394 L 548 394" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <rect x="558" y="92" width="234" height="84" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.2"/>
+  <text data-node-label="" x="675" y="128" text-anchor="middle" class="t-h" font-size="21">Text Chunk #1</text>
+  <text x="675" y="158" text-anchor="middle" class="t-s" font-size="17">Intro · tokens 1–512</text>
+
+  <rect x="558" y="222" width="234" height="84" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="2.2"/>
+  <text data-node-label="" x="675" y="258" text-anchor="middle" class="t-h" font-size="21">Text Chunk #2</text>
+  <text x="675" y="288" text-anchor="middle" class="t-s" font-size="17">Overlap 448–960</text>
+
+  <rect x="558" y="352" width="234" height="84" rx="8" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.2"/>
+  <text data-node-label="" x="675" y="388" text-anchor="middle" class="t-h" font-size="21">Text Chunk #3</text>
+  <text x="675" y="418" text-anchor="middle" class="t-s" font-size="17">Results · 896–1408</text>
+
+  <!-- Merge into Dual Encoders -->
+  <path d="M 792 134 L 848 134 L 848 164 L 892 164" class="line-blue" marker-end="url(#arr-blue)"/>
+  <path d="M 792 264 L 848 264 L 848 164 L 892 164" class="line-blue"/>
+  <path d="M 792 264 L 848 264 L 848 374 L 892 374" class="line-teal" marker-end="url(#arr-teal)"/>
+  <path d="M 792 394 L 848 394 L 848 374 L 892 374" class="line-teal"/>
+
+  <!-- Upper: Embedding Model -> 3D Vector Store Cylinder -->
+  <rect x="904" y="102" width="250" height="124" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.4"/>
+  <text data-node-label="" x="1029" y="150" text-anchor="middle" class="t-h" font-size="23" fill="#1E3A8A">Embedding Model</text>
+  <text x="1029" y="182" text-anchor="middle" class="t-code" font-size="16">[0.14, -0.82, 0.49...]</text>
+  <text x="1029" y="210" text-anchor="middle" class="t-s" font-size="17">Semantic representation</text>
+
+  <line x1="1154" y1="164" x2="1238" y2="164" class="line-blue" marker-end="url(#arr-blue)"/>
+
+  <path d="M 1252 104 L 1252 224 A 132 24 0 0 0 1516 224 L 1516 104 Z" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
+  <ellipse cx="1384" cy="104" rx="132" ry="24" fill="#DBEAFE" stroke="#2563EB" stroke-width="2.4"/>
+  <text data-node-label="" x="1384" y="168" text-anchor="middle" class="t-h" font-size="23" fill="#1E3A8A">Vector Store</text>
+  <text x="1384" y="200" text-anchor="middle" class="t-s" font-size="18" fill="#1E40AF">Cosine Similarity</text>
+
+  <!-- Lower: BM25 Tokenizer -> 3D Keyword Index Cylinder -->
+  <rect x="904" y="312" width="250" height="124" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.4"/>
+  <text data-node-label="" x="1029" y="360" text-anchor="middle" class="t-h" font-size="23" fill="#115E59">BM25 Tokenizer</text>
+  <text x="1029" y="392" text-anchor="middle" class="t-code" font-size="16">{"RRF":2.4, "k=60":3.1}</text>
+  <text x="1029" y="420" text-anchor="middle" class="t-s" font-size="17">Exact lexical terms</text>
+
+  <line x1="1154" y1="374" x2="1238" y2="374" class="line-teal" marker-end="url(#arr-teal)"/>
+
+  <path d="M 1252 314 L 1252 434 A 132 24 0 0 0 1516 434 L 1516 314 Z" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.4"/>
+  <ellipse cx="1384" cy="314" rx="132" ry="24" fill="#CCFBF1" stroke="#0D9488" stroke-width="2.4"/>
+  <text data-node-label="" x="1384" y="378" text-anchor="middle" class="t-h" font-size="23" fill="#115E59">Keyword Index</text>
+  <text x="1384" y="410" text-anchor="middle" class="t-s" font-size="18" fill="#134E4A">Inverted BM25</text>
+</svg>

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "VeriScholar — 4-Tier Tech Stack & Hexagonal Architecture",
+    "locale": "en",
+    "output": "slides-datn/archify-interactive/11-tech-stack-hexagonal.html",
+    "feedback_links": false,
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "frontend": { "label": "Tier 1 · React 19 UI" },
+        "backend": { "label": "Tier 2 · FastAPI + Hexagonal Core" },
+        "database": { "label": "Tier 3 · PostgreSQL + Redis + CAS" },
+        "cloud": { "label": "Tier 4 · E2B, Langfuse, GPT-6" },
+        "security": { "label": "BYOK AES-256-GCM" }
+      }
+    }
+  },
+  "components": [
+    { "id": "ui", "type": "frontend", "label": "React 19 + Tailwind", "sublabel": "PDF Canvas & SSE", "pos": [44, 150], "size": [172, 64], "tag": "Tier 1", "emphasis": true },
+    { "id": "api", "type": "backend", "label": "FastAPI Gateway", "sublabel": "Async REST & SSE", "pos": [286, 150], "size": [168, 64], "tag": "Tier 2" },
+    { "id": "core", "type": "backend", "label": "Hexagonal Core", "sublabel": "Pure Domain + Ports", "pos": [520, 74], "size": [174, 62], "emphasis": true },
+    { "id": "agents", "type": "backend", "label": "LangGraph Agents", "sublabel": "3 Specialized Agents", "pos": [520, 224], "size": [174, 62] },
+    { "id": "pg", "type": "database", "label": "PostgreSQL + pgvector", "sublabel": "20 Tables · 1536d ACID", "pos": [776, 52], "size": [188, 60], "tag": "Tier 3" },
+    { "id": "redis", "type": "database", "label": "Redis + CAS SHA-256", "sublabel": "Cache & PDF Dedup", "pos": [776, 134], "size": [188, 60] },
+    { "id": "gpt6", "type": "cloud", "label": "GPT-6 Model Suite", "sublabel": "Luna · Terra · Sol · Astra", "pos": [776, 218], "size": [188, 60], "tag": "Tier 4", "emphasis": true },
+    { "id": "e2b", "type": "cloud", "label": "E2B Sandbox + Langfuse", "sublabel": "LaTeX MicroVM & Tracing", "pos": [776, 300], "size": [188, 60] },
+    { "id": "byok", "type": "security", "label": "BYOK Vault", "sublabel": "AES-256-GCM RAM-only", "pos": [286, 286], "size": [168, 60] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Hexagonal Application Core (Zero I/O Leakage)", "wraps": ["api", "core", "agents"] },
+    { "kind": "security-group", "label": "Data, AI Models & Isolated Execution", "wraps": ["pg", "redis", "gpt6", "e2b"] }
+  ],
+  "connections": [
+    { "id": "t1", "from": "ui", "to": "api", "label": "HTTPS / SSE", "variant": "emphasis" },
+    { "id": "t2", "from": "api", "to": "core", "label": "ports", "variant": "emphasis" },
+    { "id": "t3", "from": "api", "to": "agents", "label": "orchestrate", "variant": "emphasis" },
+    { "id": "t4", "from": "api", "to": "byok", "label": "decrypt key", "fromSide": "bottom", "toSide": "top", "variant": "dashed" },
+    { "id": "t5", "from": "core", "to": "pg", "label": "ACID SQL", "variant": "emphasis" },
+    { "id": "t6", "from": "core", "to": "redis", "label": "cache / CAS" },
+    { "id": "t7", "from": "agents", "to": "gpt6", "label": "Responses API", "variant": "emphasis" },
+    { "id": "t8", "from": "agents", "to": "e2b", "label": "compile & trace" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Hexagonal Isolation",
+      "items": [
+        "Pure Python domain core decoupled from web, ORM, and external APIs",
+        "Enforced mechanically by automated boundary tests (580 tests pass)"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Production AI Stack",
+      "items": [
+        "Unified ACID PostgreSQL + pgvector for vectors and 4-entity graph",
+        "E2B MicroVM LaTeX self-healing + Langfuse real-time observability"
+      ]
+    }
+  ]
+}

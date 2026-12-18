@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 560" width="1560" height="560">
+  
+  <defs>
+    <style>
+      .t-h { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; fill: #0F172A; }
+      .t-b { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; fill: #1E293B; }
+      .t-s { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 500; fill: #475569; }
+      .t-code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; fill: #0F172A; }
+      .t-tag { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: 0.04em; }
+      .box { fill: #F1F5F9; stroke: #475569; stroke-width: 2.6; rx: 6; }
+      .box-core { fill: #F9D6D5; stroke: #475569; stroke-width: 3; rx: 6; }
+      .box-blue { fill: #EFF6FF; stroke: #2563EB; stroke-width: 2.6; rx: 6; }
+      .box-teal { fill: #F0FDFA; stroke: #0D9488; stroke-width: 2.6; rx: 6; }
+      .box-amber { fill: #FFFBEB; stroke: #D97706; stroke-width: 2.6; rx: 6; }
+      .box-green { fill: #ECFDF5; stroke: #059669; stroke-width: 2.8; rx: 6; }
+      .line-solid { stroke: #475569; stroke-width: 3.2; fill: none; }
+      .line-dash { stroke: #94A3B8; stroke-width: 2.8; stroke-dasharray: 9 7; fill: none; }
+      .line-blue { stroke: #2563EB; stroke-width: 3.4; fill: none; }
+      .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
+      .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
+    </style>
+    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#94A3B8"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <rect width="1560" height="560" rx="14" fill="#FFFFFF"/>
+
+  <!-- TOP: Memory + Short-term / Long-term -->
+  <rect x="470" y="24" width="286" height="66" class="box"/>
+  <text data-node-label="" x="613" y="66" text-anchor="middle" class="t-b" font-size="24">Short-term (Session)</text>
+
+  <rect x="782" y="24" width="302" height="66" class="box"/>
+  <text data-node-label="" x="933" y="66" text-anchor="middle" class="t-b" font-size="24">Long-term (Summary)</text>
+
+  <path d="M 770 144 L 770 116 L 613 116 L 613 96" class="line-solid" marker-end="url(#arr-dark)"/>
+  <path d="M 770 144 L 770 116 L 933 116 L 933 96" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <rect x="678" y="144" width="184" height="74" class="box"/>
+  <text data-node-label="" x="770" y="190" text-anchor="middle" class="t-h" font-size="27">Memory</text>
+
+  <!-- Dashed lines from Memory to Planning & Reflection -->
+  <path d="M 862 181 L 1018 181 L 1018 282" class="line-dash" marker-end="url(#arr-muted)"/>
+  <path d="M 1018 181 L 1356 181 L 1356 214" class="line-dash" marker-end="url(#arr-muted)"/>
+
+  <!-- CENTER: Agent (Rose Core) -->
+  <rect x="678" y="292" width="184" height="84" class="box-core"/>
+  <text data-node-label="" x="770" y="345" text-anchor="middle" class="t-h" font-size="31">Agent</text>
+
+  <!-- Agent -> Memory, Tools, Planning, Action -->
+  <line x1="770" y1="292" x2="770" y2="226" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="678" y1="334" x2="606" y2="334" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="862" y1="334" x2="914" y2="334" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="770" y1="376" x2="770" y2="446" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <!-- BOTTOM: Action -->
+  <rect x="678" y="456" width="184" height="76" class="box"/>
+  <text data-node-label="" x="770" y="504" text-anchor="middle" class="t-h" font-size="27">Action</text>
+
+  <!-- LEFT: Tools + VeriScholar Concrete Tool Branches -->
+  <rect x="434" y="292" width="162" height="84" class="box"/>
+  <text data-node-label="" x="515" y="344" text-anchor="middle" class="t-h" font-size="27">Tools</text>
+
+  <!-- Dashed line from Tools to Action -->
+  <path d="M 515 376 L 515 494 L 668 494" class="line-dash" marker-end="url(#arr-muted)"/>
+
+  <!-- Orthogonal Spine for Tools -->
+  <line x1="434" y1="334" x2="366" y2="334" class="line-solid"/>
+  <line x1="366" y1="158" x2="366" y2="494" class="line-solid"/>
+  <line x1="366" y1="158" x2="314" y2="158" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="366" y1="242" x2="314" y2="242" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="366" y1="334" x2="314" y2="334" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="366" y1="414" x2="314" y2="414" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="366" y1="494" x2="314" y2="494" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <rect x="42" y="126" width="262" height="64" class="box"/>
+  <text data-node-label="" x="173" y="167" text-anchor="middle" class="t-code" font-size="22">HybridSearch()</text>
+
+  <rect x="42" y="210" width="262" height="64" class="box"/>
+  <text data-node-label="" x="173" y="251" text-anchor="middle" class="t-code" font-size="22">GraphSearch()</text>
+
+  <rect x="42" y="302" width="262" height="64" class="box"/>
+  <text data-node-label="" x="173" y="343" text-anchor="middle" class="t-code" font-size="22">ArXivSearch()</text>
+
+  <rect x="42" y="382" width="262" height="64" class="box"/>
+  <text data-node-label="" x="173" y="423" text-anchor="middle" class="t-code" font-size="22">LatexCompiler()</text>
+
+  <rect x="98" y="462" width="206" height="64" class="box"/>
+  <text data-node-label="" x="201" y="503" text-anchor="middle" class="t-b" font-size="24">...more</text>
+
+  <!-- RIGHT: Planning + 4 Reasoning Capabilities -->
+  <rect x="926" y="292" width="184" height="84" class="box"/>
+  <text data-node-label="" x="1018" y="344" text-anchor="middle" class="t-h" font-size="27">Planning</text>
+
+  <!-- Orthogonal Spine for Planning -->
+  <line x1="1110" y1="334" x2="1162" y2="334" class="line-solid"/>
+  <line x1="1162" y1="254" x2="1162" y2="494" class="line-solid"/>
+  <line x1="1162" y1="254" x2="1210" y2="254" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="1162" y1="334" x2="1210" y2="334" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="1162" y1="414" x2="1210" y2="414" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="1162" y1="494" x2="1210" y2="494" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <rect x="1220" y="222" width="298" height="64" class="box"/>
+  <text data-node-label="" x="1369" y="263" text-anchor="middle" class="t-b" font-size="24">Reflection</text>
+
+  <rect x="1220" y="302" width="298" height="64" class="box"/>
+  <text data-node-label="" x="1369" y="343" text-anchor="middle" class="t-b" font-size="24">Self-critics</text>
+
+  <rect x="1220" y="382" width="298" height="64" class="box"/>
+  <text data-node-label="" x="1369" y="423" text-anchor="middle" class="t-b" font-size="24">Chain of thoughts</text>
+
+  <rect x="1220" y="462" width="298" height="64" class="box"/>
+  <text data-node-label="" x="1369" y="503" text-anchor="middle" class="t-b" font-size="24">Query Rewrite</text>
+</svg>

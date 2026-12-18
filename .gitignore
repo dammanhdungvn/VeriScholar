@@ -104,7 +104,6 @@ apps/api/evals/reports/
 .superpowers/
 docs/superpowers/
 .archify/
-report-datn/
 
 # Git Worktrees
 .worktrees/

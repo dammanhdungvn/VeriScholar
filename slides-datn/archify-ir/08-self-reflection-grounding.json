@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Self-Reflection & Citation-Grounded Generation",
+    "locale": "en",
+    "output": "slides-datn/archify-interactive/08-self-reflection-grounding.html",
+    "feedback_links": false,
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "messagebus": { "label": "Retrieved Context" },
+        "security": { "label": "Quality & Grounding Gate" },
+        "backend": { "label": "LLM Synthesis & Retry" },
+        "frontend": { "label": "Verified Output" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "eval_lane", "label": "Context & Verification" },
+    { "id": "gen_lane", "label": "Generation & Citation" },
+    { "id": "recovery_lane", "label": "Corrective Fallback", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "p1", "label": "1. Grade Evidence", "fromCol": 0, "toCol": 1, "variant": "emphasis" },
+    { "id": "p2", "label": "2. Generate or Recover", "fromCol": 2, "toCol": 4 }
+  ],
+  "mainPath": ["chunks", "rel_grader", "llm_gen", "cite_check", "verified_out"],
+  "nodes": [
+    { "id": "chunks", "lane": "eval_lane", "col": 0, "type": "messagebus", "label": "Retrieved Chunks", "sublabel": "Top-N candidates" },
+    { "id": "rel_grader", "lane": "eval_lane", "col": 1, "type": "security", "label": "Relevance Grader", "sublabel": "Does context answer?", "tag": "Self-Reflection", "emphasis": true },
+    { "id": "rewrite_fb", "lane": "recovery_lane", "col": 2, "type": "backend", "label": "Rewrite / Web Search", "sublabel": "Fetch missing facts", "tag": "Corrective" },
+    { "id": "llm_gen", "lane": "gen_lane", "col": 2, "type": "backend", "label": "LLM Generation", "sublabel": "Context synthesis" },
+    { "id": "cite_check", "lane": "gen_lane", "col": 3, "type": "security", "label": "Citation Alignment", "sublabel": "Bind [Cite:N]" },
+    { "id": "verified_out", "lane": "gen_lane", "col": 4, "type": "frontend", "label": "Final Response", "sublabel": "Cited output" }
+  ],
+  "edges": [
+    { "id": "g1", "from": "chunks", "to": "rel_grader", "variant": "emphasis" },
+    { "id": "g2", "from": "rel_grader", "to": "llm_gen", "label": "relevant", "variant": "emphasis" },
+    { "id": "g3", "from": "rel_grader", "to": "rewrite_fb", "label": "insufficient", "variant": "security", "role": "branch" },
+    { "id": "g4", "from": "rewrite_fb", "to": "chunks", "label": "new evidence", "variant": "dashed", "role": "return" },
+    { "id": "g5", "from": "llm_gen", "to": "cite_check", "label": "draft" },
+    { "id": "g6", "from": "cite_check", "to": "verified_out", "label": "grounded", "variant": "emphasis" }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Anti-Hallucination Guardrails",
+      "items": [
+        "Relevance Grader rejects noisy chunks before generation",
+        "Every factual claim maps back to an explicit [Cite:N] source chunk"
+      ]
+    }
+  ]
+}
